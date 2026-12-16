@@ -68,6 +68,11 @@ if [ -n "$RAW_JWT_SECRET" ]; then export JWT_SECRET="$RAW_JWT_SECRET"; else unse
 if [ -n "$RAW_DATA_ENCRYPTION_KEY" ]; then export DATA_ENCRYPTION_KEY="$RAW_DATA_ENCRYPTION_KEY"; else unset DATA_ENCRYPTION_KEY; fi
 if [ -n "$RAW_CORS_ALLOWED_ORIGINS" ]; then export CORS_ALLOWED_ORIGINS="$RAW_CORS_ALLOWED_ORIGINS"; else unset CORS_ALLOWED_ORIGINS; fi
 
+ENV_KEYS=$(env | cut -d= -f1 | sort | tr '\n' ' ')
+echo "Container env keys: ${ENV_KEYS}"
+if [ -f /app/.env ]; then
+    echo "Found /app/.env file (Spring Boot will import it via spring.config.import)"
+fi
 echo "Startup env check: DB_URL=${DB_URL:-<unset>} DB_USER=${DB_USER:+<set>} DB_PASSWORD=${DB_PASSWORD:+<set>} JWT_SECRET=${JWT_SECRET:+<set>} DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:+<set>}"
 echo "Starting hardened standalone backend from $FOUND_JAR (JVM bytecode verification enabled)..."
 # AUD-016: -Xverify:none intentionally removed to enforce full JVM bytecode verification
