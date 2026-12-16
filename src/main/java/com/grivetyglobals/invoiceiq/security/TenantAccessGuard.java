@@ -7,6 +7,9 @@ import com.grivetyglobals.invoiceiq.repository.CompanyRepository;
 import com.grivetyglobals.invoiceiq.repository.UserRepository;
 import com.grivetyglobals.invoiceiq.service.AuditService;
 import lombok.RequiredArgsConstructor;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.slf4j.MDC;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +26,8 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 public class TenantAccessGuard {
+
+    private static final Logger log = LogManager.getLogger(TenantAccessGuard.class);
 
     private final CompanyRepository companyRepository;
     private final UserRepository userRepository;
@@ -126,6 +131,10 @@ public class TenantAccessGuard {
 
     private void recordViolation(User caller, String resourceType, UUID resourceId, String dimension, UUID attemptedTenantId) {
         UUID callerOrgId = caller.getOrganization() != null ? caller.getOrganization().getId() : null;
+        String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
+        log.warn("tenant_access_denied actorId={} callerOrgId={} dimension={} resourceType={} resourceId={} attemptedTenantId={} correlationId={}",
+                caller.getId(), callerOrgId, dimension, resourceType != null ? resourceType : "Unknown",
+                resourceId, attemptedTenantId, cid);
         auditService.logSecurityEvent(
                 "TENANT_ACCESS_VIOLATION",
                 resourceType != null ? resourceType : "Unknown",

@@ -3,6 +3,8 @@ package com.grivetyglobals.invoiceiq.security;
 import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.service.AuditService;
 import lombok.RequiredArgsConstructor;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -41,6 +43,8 @@ import java.util.UUID;
 @EnableMethodSecurity(prePostEnabled = true)
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final Logger log = LogManager.getLogger(SecurityConfig.class);
 
     private final JwtFilter jwtFilter;
     private final CsrfProtectionFilter csrfProtectionFilter;
@@ -107,23 +111,35 @@ public class SecurityConfig {
                 })
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) -> {
+                            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
+                            log.warn("auth_required method={} uri={} reason={} correlationId={}",
+                                    request.getMethod(), request.getRequestURI(),
+                                    authException != null ? authException.getClass().getSimpleName() : "unauthenticated", cid);
                             response.setStatus(401);
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
                             response.getWriter().write("{\"errorCode\":\"UNAUTHORIZED\",\"message\":\"Authentication required.\",\"timestamp\":\""
                                     + Instant.now() + "\",\"correlationId\":\"" + cid + "\"}");
                         })
                         .accessDeniedHandler((request, response, accessDeniedException) -> {
                             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+                            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
+                            UUID userId = null;
+                            UUID orgId = null;
                             if (auth != null && auth.getPrincipal() instanceof User user) {
-                                UUID orgId = user.getOrganization() != null ? user.getOrganization().getId() : null;
+                                userId = user.getId();
+                                orgId = user.getOrganization() != null ? user.getOrganization().getId() : null;
                                 auditService.logSecurityEvent("ACCESS_DENIED", "Endpoint", null,
                                         Map.of("method", request.getMethod(), "uri", request.getRequestURI()),
-                                        user.getId(), orgId);
+                                        userId, orgId);
                             }
+                            log.warn("access_denied method={} uri={} actorId={} tenantId={} reason={} correlationId={}",
+                                    request.getMethod(), request.getRequestURI(),
+                                    userId != null ? userId : "anonymous",
+                                    orgId != null ? orgId : "none",
+                                    accessDeniedException != null ? accessDeniedException.getClass().getSimpleName() : "forbidden",
+                                    cid);
                             response.setStatus(403);
                             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
                             response.getWriter().write("{\"errorCode\":\"ACCESS_DENIED\",\"message\":\"You do not have permission to perform this action.\",\"timestamp\":\""
                                     + Instant.now() + "\",\"correlationId\":\"" + cid + "\"}");
                         })

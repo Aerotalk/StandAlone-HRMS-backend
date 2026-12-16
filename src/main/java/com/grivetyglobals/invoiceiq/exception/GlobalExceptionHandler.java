@@ -2,8 +2,8 @@ package com.grivetyglobals.invoiceiq.exception;
 
 import com.grivetyglobals.invoiceiq.dto.error.ApiErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -25,12 +25,12 @@ import java.util.stream.Collectors;
 /**
  * AUD-010 (ISO A.8.26, A.8.28 / SOC 2 CC6.6, CC7.2):
  * NEVER echoes raw RuntimeException, SQL, AWS S3, or stack trace messages to clients.
- * Always returns { errorCode, message, timestamp, correlationId }.
+ * Always returns { errorCode, message, timestamp, correlationId } and emits structured Log4j2 diagnostics.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
-    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final Logger log = LogManager.getLogger(GlobalExceptionHandler.class);
 
     private String correlationId() {
         String cid = MDC.get("correlationId");
@@ -45,6 +45,9 @@ public class GlobalExceptionHandler {
                         FieldError::getField,
                         error -> error.getDefaultMessage() != null ? error.getDefaultMessage() : "Invalid value",
                         (m1, m2) -> m1 + "; " + m2));
+
+        log.warn("validation_failed method={} path={} invalidFields={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), errors.keySet(), correlationId());
 
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("VALIDATION_ERROR")
@@ -62,8 +65,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AppException.class)
     public ResponseEntity<ApiErrorResponse> handleAppException(AppException ex, HttpServletRequest request) {
         HttpStatus status = ex.getStatus() != null ? ex.getStatus() : HttpStatus.BAD_REQUEST;
+        String errorCode = status == HttpStatus.NOT_FOUND ? "RESOURCE_NOT_FOUND" : "BUSINESS_ERROR";
+        if (status.is5xxServerError()) {
+            log.error("business_error method={} path={} status={} errorCode={} message={} correlationId={}",
+                    request.getMethod(), request.getRequestURI(), status.value(), errorCode, ex.getMessage(), correlationId(), ex);
+        } else {
+            log.warn("business_error method={} path={} status={} errorCode={} message={} correlationId={}",
+                    request.getMethod(), request.getRequestURI(), status.value(), errorCode, ex.getMessage(), correlationId());
+        }
         ApiErrorResponse body = ApiErrorResponse.builder()
-                .errorCode(status == HttpStatus.NOT_FOUND ? "RESOURCE_NOT_FOUND" : "BUSINESS_ERROR")
+                .errorCode(errorCode)
                 .error(status.getReasonPhrase())
                 .message(ex.getMessage())
                 .status(status.value())
@@ -76,7 +87,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiErrorResponse> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest request) {
-        log.warn("invalid_argument path={} correlationId={}", request.getRequestURI(), correlationId());
+        log.warn("invalid_argument method={} path={} reason={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), ex.getMessage(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("BAD_REQUEST")
                 .error("Bad Request")
@@ -91,6 +103,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ApiErrorResponse> handleMaxUploadSize(MaxUploadSizeExceededException ex, HttpServletRequest request) {
+        log.warn("payload_too_large method={} path={} maxUploadSize={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), ex.getMaxUploadSize(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("PAYLOAD_TOO_LARGE")
                 .error("Payload Too Large")
@@ -105,7 +119,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiErrorResponse> handleAccessDeniedException(AccessDeniedException ex, HttpServletRequest request) {
-        log.warn("access_denied path={} correlationId={}", request.getRequestURI(), correlationId());
+        log.warn("access_denied method={} path={} reason={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), ex.getMessage(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("ACCESS_DENIED")
                 .error("Access Denied")
@@ -120,6 +135,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(LockedException.class)
     public ResponseEntity<ApiErrorResponse> handleLockedException(LockedException ex, HttpServletRequest request) {
+        log.warn("account_locked method={} path={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("ACCOUNT_LOCKED")
                 .error("Account Locked")
@@ -134,6 +151,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DisabledException.class)
     public ResponseEntity<ApiErrorResponse> handleDisabledException(DisabledException ex, HttpServletRequest request) {
+        log.warn("account_disabled method={} path={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("ACCOUNT_DISABLED")
                 .error("Account Disabled")
@@ -148,6 +167,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BadCredentialsException.class)
     public ResponseEntity<ApiErrorResponse> handleBadCredentialsException(BadCredentialsException ex, HttpServletRequest request) {
+        log.warn("invalid_credentials method={} path={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("INVALID_CREDENTIALS")
                 .error("Unauthorized")
@@ -162,7 +183,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
-        log.warn("data_integrity_violation path={} correlationId={}", request.getRequestURI(), correlationId());
+        Throwable root = ex.getMostSpecificCause();
+        log.warn("data_integrity_violation method={} path={} causeType={} correlationId={}",
+                request.getMethod(), request.getRequestURI(),
+                root != null ? root.getClass().getSimpleName() : ex.getClass().getSimpleName(),
+                correlationId());
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("DATA_CONFLICT")
                 .error("Conflict")
@@ -177,8 +202,8 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({RuntimeException.class, Exception.class})
     public ResponseEntity<ApiErrorResponse> handleAllUncaughtException(Exception ex, HttpServletRequest request) {
-        log.error("unhandled_exception path={} type={} correlationId={}",
-                request.getRequestURI(), ex.getClass().getSimpleName(), correlationId(), ex);
+        log.error("unhandled_exception method={} path={} type={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), ex.getClass().getSimpleName(), correlationId(), ex);
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("INTERNAL_SERVER_ERROR")
                 .error("Internal Server Error")

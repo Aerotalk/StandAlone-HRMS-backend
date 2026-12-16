@@ -7,6 +7,8 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -26,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class RateLimitingFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LogManager.getLogger(RateLimitingFilter.class);
     private final int authPerMinute;
     private final int apiPerMinute;
     private final Map<String, Bucket> authBuckets = new ConcurrentHashMap<>();
@@ -67,10 +70,12 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         }
 
         long waitSeconds = Math.max(1L, probe.getNanosToWaitForRefill() / 1_000_000_000L);
+        String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
+        log.warn("rate_limit_exceeded bucket={} clientIp={} method={} uri={} retryAfterSec={} correlationId={}",
+                isAuthEndpoint ? "auth" : "api", clientIp, request.getMethod(), path, waitSeconds, cid);
         response.setStatus(429);
         response.setHeader("Retry-After", String.valueOf(waitSeconds));
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
         response.getWriter().write("{\"errorCode\":\"RATE_LIMIT_EXCEEDED\",\"message\":\"Too many requests. Please retry later.\",\"timestamp\":\""
                 + Instant.now() + "\",\"correlationId\":\"" + cid + "\"}");
     }

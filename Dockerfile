@@ -19,7 +19,7 @@ WORKDIR /app
 RUN apk add --no-cache bash curl \
     && addgroup -g 1001 -S appgroup \
     && adduser -u 1001 -S appuser -G appgroup \
-    && mkdir -p /app/local-storage /app/Document_Templates \
+    && mkdir -p /app/local-storage /app/Document_Templates /app/logs \
     && chown -R appuser:appgroup /app
 
 COPY --from=builder --chown=appuser:appgroup /app/build/libs/*.jar app.jar

@@ -9,6 +9,8 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -28,6 +30,8 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
+
+    private static final Logger log = LogManager.getLogger(AuthController.class);
 
     private final AuthService authService;
     private final JwtUtil jwtUtil;
@@ -61,14 +65,17 @@ public class AuthController {
             @RequestHeader(value = "X-Bootstrap-Token", required = false) String providedToken,
             @Valid @RequestBody RegisterRequest request) {
         if (!allowBootstrap || bootstrapToken == null || bootstrapToken.isBlank()) {
+            log.warn("auth_bootstrap_denied reason=disabled");
             return ResponseEntity.status(403).body(Map.of("message", "Super Admin bootstrap is disabled."));
         }
         if (providedToken == null || !MessageDigest.isEqual(
                 bootstrapToken.getBytes(StandardCharsets.UTF_8),
                 providedToken.getBytes(StandardCharsets.UTF_8))) {
+            log.warn("auth_bootstrap_denied reason=invalid_token");
             throw new UnauthorizedException("Invalid bootstrap token.");
         }
         authService.setupSuperAdmin(request);
+        log.info("auth_bootstrap_success");
         return ResponseEntity.ok(Map.of("message", "Super Admin created successfully."));
     }
 
@@ -76,6 +83,7 @@ public class AuthController {
     public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request, HttpServletResponse response) {
         AuthResponse authResponse = authService.login(request);
         if (authResponse.isMfaRequired()) {
+            log.info("auth_login_mfa_challenge");
             return ResponseEntity.status(202).body(authResponse);
         }
         int accessMaxAge = (int) jwtUtil.getAccessExpirySeconds();
@@ -85,6 +93,9 @@ public class AuthController {
         setHttpOnlyCookie(response, "refresh_token", authResponse.getRefreshToken(), refreshMaxAge);
         issueXsrfCookie(response);
 
+        log.info("auth_login_success orgId={} companyId={} employeeId={} roles={} cookieSecure={} cookieSameSite={}",
+                authResponse.getOrganizationId(), authResponse.getCompanyId(), authResponse.getEmployeeId(),
+                authResponse.getRoles(), cookieSecure, cookieSameSite);
         authResponse.setToken(null);
         authResponse.setRefreshToken(null);
         return ResponseEntity.ok(authResponse);
@@ -95,6 +106,7 @@ public class AuthController {
             @CookieValue(name = "refresh_token", required = false) String refreshToken,
             HttpServletResponse response) {
         if (refreshToken == null || refreshToken.isBlank()) {
+            log.warn("auth_refresh_rejected reason=missing_cookie");
             return ResponseEntity.status(401).build();
         }
         RefreshTokenRequest request = new RefreshTokenRequest();
@@ -108,6 +120,8 @@ public class AuthController {
         setHttpOnlyCookie(response, "refresh_token", authResponse.getRefreshToken(), refreshMaxAge);
         issueXsrfCookie(response);
 
+        log.info("auth_refresh_success orgId={} companyId={} employeeId={}",
+                authResponse.getOrganizationId(), authResponse.getCompanyId(), authResponse.getEmployeeId());
         authResponse.setToken(null);
         authResponse.setRefreshToken(null);
         return ResponseEntity.ok(authResponse);

@@ -5,6 +5,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.slf4j.MDC;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -28,6 +30,7 @@ import java.util.Set;
 @Component
 public class CsrfProtectionFilter extends OncePerRequestFilter {
 
+    private static final Logger log = LogManager.getLogger(CsrfProtectionFilter.class);
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS", "TRACE");
     private static final Set<String> PUBLIC_UNAUTHENTICATED_PATHS = Set.of(
             "/api/auth/login",
@@ -69,9 +72,12 @@ public class CsrfProtectionFilter extends OncePerRequestFilter {
                         xsrfHeader.getBytes(StandardCharsets.UTF_8));
 
         if (!validXhrHeader && !validDoubleSubmit) {
+            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
+            log.warn("csrf_validation_failed method={} uri={} hasAuthCookie={} hasXhrHeader={} hasXsrfCookie={} hasXsrfHeader={} correlationId={}",
+                    method, uri, hasAuthCookie, requestedWith != null, xsrfCookie != null && !xsrfCookie.isBlank(),
+                    xsrfHeader != null && !xsrfHeader.isBlank(), cid);
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            String cid = MDC.get("correlationId") != null ? MDC.get("correlationId") : "";
             response.getWriter().write("{\"errorCode\":\"CSRF_VALIDATION_FAILED\",\"message\":\"Missing or invalid CSRF protection header/token.\",\"timestamp\":\""
                     + Instant.now() + "\",\"correlationId\":\"" + cid + "\"}");
             return;
