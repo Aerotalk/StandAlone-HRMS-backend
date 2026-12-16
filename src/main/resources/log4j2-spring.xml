@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Configuration status="WARN" monitorInterval="60">
     <Properties>
-        <Property name="LOG_DIR">${env:LOG_DIR:-./logs}</Property>
-        <Property name="APP_LOG_LEVEL">${env:APP_LOG_LEVEL:-INFO}</Property>
+        <Property name="APP_LOG_DIR">${env:LOG_DIR:-./logs}</Property>
+        <Property name="RESOLVED_LOG_LEVEL">${env:APP_LOG_LEVEL:-INFO}</Property>
         <!-- AUD-001 & AUD-018: Structured logs with full request MDC context and PII masking -->
         <Property name="READABLE_PATTERN">%d{yyyy-MM-dd HH:mm:ss.SSS} [%-5level] [%t] [cid=%X{correlationId:-none} actor=%X{actorId:-anon} tenant=%X{tenantId:-none}] %c{1.} : %replace{%replace{%msg}{(?i)(password|secret|token|authorization|cookie|panNumber|aadhaarNumber|accountNumber|bankAccount)=[^\s,&quot;]+}{$1=[REDACTED]}}{Bearer\s+[A-Za-z0-9._~+/-]+=*}{Bearer [REDACTED]}%n%throwable</Property>
     </Properties>
@@ -17,8 +17,8 @@
         </Console>
 
         <RollingFile name="RollingAppFile"
-                     fileName="${LOG_DIR}/hrms-app.log"
-                     filePattern="${LOG_DIR}/archive/hrms-app-%d{yyyy-MM-dd}-%i.log.gz">
+                     fileName="${APP_LOG_DIR}/hrms-app.log"
+                     filePattern="${APP_LOG_DIR}/archive/hrms-app-%d{yyyy-MM-dd}-%i.log.gz">
             <PatternLayout pattern="${READABLE_PATTERN}" />
             <Policies>
                 <TimeBasedTriggeringPolicy interval="1" modulate="true" />
@@ -28,8 +28,8 @@
         </RollingFile>
 
         <RollingFile name="RollingErrorFile"
-                     fileName="${LOG_DIR}/hrms-error.log"
-                     filePattern="${LOG_DIR}/archive/hrms-error-%d{yyyy-MM-dd}-%i.log.gz">
+                     fileName="${APP_LOG_DIR}/hrms-error.log"
+                     filePattern="${APP_LOG_DIR}/archive/hrms-error-%d{yyyy-MM-dd}-%i.log.gz">
             <ThresholdFilter level="WARN" onMatch="ACCEPT" onMismatch="DENY" />
             <PatternLayout pattern="${READABLE_PATTERN}" />
             <Policies>
@@ -42,7 +42,7 @@
 
     <Loggers>
         <SpringProfile name="dev,test">
-            <Logger name="com.grivetyglobals.invoiceiq" level="${APP_LOG_LEVEL}" additivity="false">
+            <Logger name="com.grivetyglobals.invoiceiq" level="${RESOLVED_LOG_LEVEL}" additivity="false">
                 <AppenderRef ref="ConsoleDev" />
                 <AppenderRef ref="RollingAppFile" />
                 <AppenderRef ref="RollingErrorFile" />
@@ -66,7 +66,7 @@
         </SpringProfile>
 
         <SpringProfile name="!dev &amp; !test">
-            <Logger name="com.grivetyglobals.invoiceiq" level="${APP_LOG_LEVEL}" additivity="false">
+            <Logger name="com.grivetyglobals.invoiceiq" level="${RESOLVED_LOG_LEVEL}" additivity="false">
                 <AppenderRef ref="ConsoleJson" />
                 <AppenderRef ref="RollingAppFile" />
                 <AppenderRef ref="RollingErrorFile" />

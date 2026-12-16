@@ -33,7 +33,7 @@ ENV JAR_PATH="/app/app.jar"
 ENV SPRING_PROFILES_ACTIVE="prod"
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=240s --retries=5 \
     CMD curl -fsS http://localhost:${PORT:-8080}/health || exit 1
 
 CMD ["bash", "/app/start.sh"]
