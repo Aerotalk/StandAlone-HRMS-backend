@@ -15,7 +15,7 @@ spring:
   config:
     import: optional:file:.env[.properties]
   datasource:
-    url: ${DB_URL:${RENDER_DB_URL:jdbc:postgresql://localhost:5432/standalone_hrms}}
+    url: ${DB_URL:${DATABASE_URL:${RENDER_DB_URL:jdbc:postgresql://localhost:5432/standalone_hrms}}}
     username: ${DB_USER:${RENDER_DB_USER:postgres}}
     password: ${DB_PASSWORD:${RENDER_DB_PASSWORD:postgres}}
     driver-class-name: org.postgresql.Driver

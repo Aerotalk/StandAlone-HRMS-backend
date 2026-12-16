@@ -88,7 +88,7 @@ public class SecurityConfig {
                         .permissionsPolicyHeader(pp -> pp.policy("camera=(), microphone=(), geolocation=(), payment=()"))
                 )
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers("/", "/health", "/actuator/health").permitAll();
+                    auth.requestMatchers("/", "/health", "/actuator/health", "/welcome.css").permitAll();
                     // AUD-013: Only explicitly public auth endpoints are permitAll; /me, /my-companies, /mfa/** require auth
                     auth.requestMatchers(
                             "/api/auth/login",
