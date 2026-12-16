@@ -43,8 +43,8 @@ if [ -n "$RAW_DB_URL" ]; then
     if [[ "$RAW_DB_URL" == postgres://* ]] || [[ "$RAW_DB_URL" == postgresql://* ]]; then
         URI_NO_SCHEME="${RAW_DB_URL#*://}"
         if [[ "$URI_NO_SCHEME" == *@* ]]; then
-            USERINFO="${URI_NO_SCHEME%%@*}"
-            HOST_AND_PATH="${URI_NO_SCHEME#*@}"
+            USERINFO="${URI_NO_SCHEME%@*}"
+            HOST_AND_PATH="${URI_NO_SCHEME##*@}"
             if [ -z "$RAW_DB_USER" ]; then
                 RAW_DB_USER="${USERINFO%%:*}"
             fi
