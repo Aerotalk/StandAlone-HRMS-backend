@@ -4,6 +4,7 @@ import com.grivetyglobals.invoiceiq.entity.DocumentTemplate;
 import com.grivetyglobals.invoiceiq.repository.DocumentTemplateRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.util.stream.Stream;
 /**
  * Configuration class for DocumentTemplateSeeder.
  */
+@Lazy(false)
 @Component
 @RequiredArgsConstructor
 public class DocumentTemplateSeeder implements CommandLineRunner {

@@ -10,6 +10,7 @@ import com.grivetyglobals.invoiceiq.repository.hrms.HolidayRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.LeaveApplicationRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@Lazy(false)
 @Service
 @RequiredArgsConstructor
 @Slf4j

@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
@@ -30,6 +31,7 @@ import java.util.*;
  * 1 Demo Org, 1 Demo Company, Demo Admin & Employee accounts, and realistic HRMS sample records.
  */
 @Slf4j
+@Lazy(false)
 @Component
 @Order(20)
 @RequiredArgsConstructor

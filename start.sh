@@ -75,6 +75,7 @@ if [ -f /app/.env ]; then
 fi
 echo "Startup env check: DB_URL=${DB_URL:-<unset>} DB_USER=${DB_USER:+<set>} DB_PASSWORD=${DB_PASSWORD:+<set>} JWT_SECRET=${JWT_SECRET:+<set>} DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:+<set>}"
 JVM_RAM_PCT="${JVM_MAX_RAM_PERCENTAGE:-60.0}"
-echo "Starting hardened standalone backend from $FOUND_JAR (JVM bytecode verification enabled, MaxRAMPercentage=${JVM_RAM_PCT}%)..."
+JVM_EXTRA_OPTS="${JVM_OPTS:--XX:TieredStopAtLevel=1}"
+echo "Starting hardened standalone backend from $FOUND_JAR (JVM bytecode verification enabled, MaxRAMPercentage=${JVM_RAM_PCT}%, extraOpts=${JVM_EXTRA_OPTS})..."
 # AUD-016: -Xverify:none intentionally removed to enforce full JVM bytecode verification
-exec java -XX:MaxRAMPercentage="${JVM_RAM_PCT}" -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom -jar "$FOUND_JAR"
+exec java -XX:MaxRAMPercentage="${JVM_RAM_PCT}" -XX:+UseG1GC ${JVM_EXTRA_OPTS} -Djava.security.egd=file:/dev/./urandom -jar "$FOUND_JAR"

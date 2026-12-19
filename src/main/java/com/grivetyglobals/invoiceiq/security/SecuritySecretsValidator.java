@@ -4,6 +4,7 @@ import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.env.Environment;
 
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,7 @@ import java.util.Base64;
  * Fails fast on startup if JWT_SECRET or DATA_ENCRYPTION_KEY is missing or weak.
  */
 @Slf4j
+@Lazy(false)
 @Configuration
 public class SecuritySecretsValidator {
 

@@ -4,6 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,7 @@ import java.util.Arrays;
  * Emits a structured, secret-free Log4j2 readiness summary once the backend finishes booting
  * so operators can immediately verify active profile, database target, security flags, and storage mode.
  */
+@Lazy(false)
 @Component
 public class StartupDiagnosticsLogger {
 
