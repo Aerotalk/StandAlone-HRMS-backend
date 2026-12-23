@@ -8,6 +8,7 @@ import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -200,17 +201,38 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
 
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnreadableMessage(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        String cid = correlationId();
+        log.warn("malformed_request_body method={} path={} correlationId={}",
+                request.getMethod(), request.getRequestURI(), cid);
+        ApiErrorResponse body = ApiErrorResponse.builder()
+                .errorCode("BAD_REQUEST")
+                .error("Bad Request")
+                .message("Invalid request format or missing required field. Reference: " + cid)
+                .status(HttpStatus.BAD_REQUEST.value())
+                .path(request.getRequestURI())
+                .correlationId(cid)
+                .timestamp(Instant.now())
+                .build();
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
     @ExceptionHandler({RuntimeException.class, Exception.class})
     public ResponseEntity<ApiErrorResponse> handleAllUncaughtException(Exception ex, HttpServletRequest request) {
+        String cid = correlationId();
         log.error("unhandled_exception method={} path={} type={} correlationId={}",
-                request.getMethod(), request.getRequestURI(), ex.getClass().getSimpleName(), correlationId(), ex);
+                request.getMethod(), request.getRequestURI(), ex.getClass().getSimpleName(), cid, ex);
+        String msg = cid.isBlank()
+                ? "An unexpected error occurred. Please contact support."
+                : "An unexpected error occurred. Support reference: " + cid;
         ApiErrorResponse body = ApiErrorResponse.builder()
                 .errorCode("INTERNAL_SERVER_ERROR")
                 .error("Internal Server Error")
-                .message("An unexpected error occurred. Reference correlationId for support.")
+                .message(msg)
                 .status(HttpStatus.INTERNAL_SERVER_ERROR.value())
                 .path(request.getRequestURI())
-                .correlationId(correlationId())
+                .correlationId(cid)
                 .timestamp(Instant.now())
                 .build();
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);

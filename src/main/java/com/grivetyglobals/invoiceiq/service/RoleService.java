@@ -41,18 +41,30 @@ public class RoleService {
     public Role createRole(RoleRequest request) {
         UUID currentUserId = SecurityUtils.getCurrentUser().getId();
         UUID currentOrgId = SecurityUtils.getCurrentOrganizationId();
-        
+
+        String normalizedName = request.getName() != null ? request.getName().trim() : "";
+        if (normalizedName.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Role name is required.");
+        }
+        if (roleRepository.existsDuplicateRoleName(normalizedName, currentOrgId)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A role with the name '" + normalizedName + "' already exists.");
+        }
+
         Role role = Role.builder()
-                .roleName(request.getName())
+                .roleName(normalizedName)
+                .description(request.getDescription())
+                .systemRole(false)
+                .status("ACTIVE")
                 .build();
-        
+
         // Set organization on the role so scope checks work
         if (currentOrgId != null) {
             role.setOrganization(com.grivetyglobals.invoiceiq.entity.Organization.builder().id(currentOrgId).build());
         }
-        
+
         Role saved = roleRepository.save(role);
-        auditService.logActivity("ROLE_CREATED", "Created role " + request.getName(), saved.getId(), "Role", currentUserId, currentOrgId);
+        auditService.logActivity("ROLE_CREATED", "Created role " + normalizedName, saved.getId(), "Role", currentUserId, currentOrgId);
         return saved;
     }
 
@@ -144,7 +156,7 @@ public class RoleService {
      */
     public Role getRoleById(UUID id) {
         return roleRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Role not found"));
+                .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Role not found"));
     }
 
     /**
@@ -154,19 +166,28 @@ public class RoleService {
      * @param request the updated role data
      * @return the updated Role entity
      */
-    @org.springframework.cache.annotation.CacheEvict(value = "rolesList", allEntries = true)
+    @org.springframework.cache.annotation.CacheEvict(value = {"rolesList", "users_cache"}, allEntries = true)
     @Transactional
     public Role updateRole(UUID id, RoleRequest request) {
         UUID currentUserId = SecurityUtils.getCurrentUser().getId();
         UUID currentOrgId = SecurityUtils.getCurrentOrganizationId();
-        
+
         Role role = getRoleById(id);
-        role.setRoleName(request.getName());
+        String normalizedName = request.getName() != null ? request.getName().trim() : "";
+        if (normalizedName.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Role name is required.");
+        }
+        if (roleRepository.existsDuplicateRoleNameExcluding(normalizedName, currentOrgId, id)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A role with the name '" + normalizedName + "' already exists.");
+        }
+
+        role.setRoleName(normalizedName);
         if (request.getDescription() != null) {
             role.setDescription(request.getDescription());
         }
         Role saved = roleRepository.save(role);
-        auditService.logActivity("ROLE_UPDATED", "Updated role " + request.getName(), saved.getId(), "Role", currentUserId, currentOrgId);
+        auditService.logActivity("ROLE_UPDATED", "Updated role " + normalizedName, saved.getId(), "Role", currentUserId, currentOrgId);
         return saved;
     }
 
@@ -345,9 +366,13 @@ public class RoleService {
     }
 
     private void evictUserCache(String email) {
-        org.springframework.cache.Cache cache = cacheManager.getCache("users");
+        org.springframework.cache.Cache cache = cacheManager.getCache("users_cache");
         if (cache != null) {
-            cache.evict(email);
+            if (email != null) {
+                cache.evict(email);
+            } else {
+                cache.clear();
+            }
         }
     }
 

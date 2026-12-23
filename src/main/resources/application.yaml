@@ -100,6 +100,7 @@ cors:
 
 app:
   module: HRMS
+  min-working-age: ${APP_MIN_WORKING_AGE:18}
   redis:
     enabled: ${APP_REDIS_ENABLED:false}
   allow-bootstrap: ${APP_ALLOW_BOOTSTRAP:false}

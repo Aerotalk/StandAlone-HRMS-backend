@@ -12,6 +12,8 @@ public class JacksonConfig {
         Hibernate6Module module = new Hibernate6Module();
         // Configure it to ignore uninitialized lazy collections rather than throw exceptions
         module.configure(Hibernate6Module.Feature.FORCE_LAZY_LOADING, false);
+        // Allow @Transient @JsonProperty computed display getters (employeeName, leaveTypeName, etc.) to serialize
+        module.configure(Hibernate6Module.Feature.USE_TRANSIENT_ANNOTATION, false);
         return module;
     }
 }

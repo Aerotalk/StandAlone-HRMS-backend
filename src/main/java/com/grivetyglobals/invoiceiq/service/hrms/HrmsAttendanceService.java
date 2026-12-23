@@ -2,9 +2,15 @@ package com.grivetyglobals.invoiceiq.service.hrms;
 
 import com.grivetyglobals.invoiceiq.entity.Employee;
 import com.grivetyglobals.invoiceiq.entity.Organization;
+import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.entity.hrms.*;
+import com.grivetyglobals.invoiceiq.enums.DataScope;
+import com.grivetyglobals.invoiceiq.exception.BusinessValidationException;
+import com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException;
 import com.grivetyglobals.invoiceiq.repository.EmployeeRepository;
 import com.grivetyglobals.invoiceiq.repository.OrganizationRepository;
+import com.grivetyglobals.invoiceiq.service.PermissionService;
+import org.springframework.security.access.AccessDeniedException;
 import com.grivetyglobals.invoiceiq.repository.hrms.ShiftRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.ShiftRotationPatternRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.ShiftRosterRepository;
@@ -78,6 +84,100 @@ public class HrmsAttendanceService {
 
     private final OrganizationRepository organizationRepository;
     private final EmployeeRepository employeeRepository;
+    private final PermissionService permissionService;
+
+    private boolean isOwnScopeOnly(String... permissions) {
+        User currentUser = SecurityUtils.getCurrentUser();
+        boolean isAdmin = currentUser.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority())
+                        || "ROLE_ORG_ADMIN".equals(a.getAuthority())
+                        || "ROLE_COMPANY_ADMIN".equals(a.getAuthority())
+                        || "hrms.attendance.manage".equals(a.getAuthority())
+                        || "hrms.leave.approve".equals(a.getAuthority()));
+        if (isAdmin) return false;
+        for (String perm : permissions) {
+            DataScope scope = permissionService.getDataScopeForPermission(currentUser, perm);
+            if (scope != null && scope != DataScope.OWN) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private Employee requireOwnEmployee() {
+        User currentUser = SecurityUtils.getCurrentUser();
+        return employeeRepository.findByUserId(currentUser.getId())
+                .orElseThrow(() -> new BusinessValidationException("No employee profile is linked to your account."));
+    }
+
+    private UUID resolveScopedEmployeeId(UUID requestedEmployeeId, String... permissions) {
+        if (isOwnScopeOnly(permissions)) {
+            return requireOwnEmployee().getId();
+        }
+        return requestedEmployeeId;
+    }
+
+    private void assertOwnRecordAccess(Employee recordEmployee, String... permissions) {
+        if (isOwnScopeOnly(permissions)) {
+            Employee own = requireOwnEmployee();
+            if (recordEmployee == null || !own.getId().equals(recordEmployee.getId())) {
+                throw new AccessDeniedException("Access Denied: You can only access your own records.");
+            }
+        }
+    }
+
+    private BigDecimal computeLeaveDuration(LocalDate fromDate, LocalDate toDate, String fromSession, String toSession) {
+        if (fromDate == null || toDate == null) {
+            throw new BusinessValidationException("From Date and To Date are required.");
+        }
+        if (toDate.isBefore(fromDate)) {
+            throw new BusinessValidationException("To Date cannot be earlier than From Date.");
+        }
+        if (fromDate.equals(toDate)
+                && "Session 2".equalsIgnoreCase(fromSession)
+                && "Session 1".equalsIgnoreCase(toSession)) {
+            throw new BusinessValidationException("For a single-day leave, To Session cannot be earlier than From Session.");
+        }
+        long inclusiveDays = java.time.temporal.ChronoUnit.DAYS.between(fromDate, toDate) + 1;
+        BigDecimal days = BigDecimal.valueOf(inclusiveDays);
+        if ("Session 2".equalsIgnoreCase(fromSession)) {
+            days = days.subtract(new BigDecimal("0.5"));
+        }
+        if ("Session 1".equalsIgnoreCase(toSession)) {
+            days = days.subtract(new BigDecimal("0.5"));
+        }
+        if (days.compareTo(new BigDecimal("0.5")) < 0) {
+            days = new BigDecimal("0.5");
+        }
+        return days.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private boolean isUnpaidLeaveType(LeaveType leaveType) {
+        if (leaveType == null) return false;
+        String cat = leaveType.getCategory() != null ? leaveType.getCategory().trim().toLowerCase(Locale.ROOT) : "";
+        String code = leaveType.getCode() != null ? leaveType.getCode().trim().toLowerCase(Locale.ROOT) : "";
+        return cat.contains("unpaid") || cat.contains("lop") || cat.contains("loss of pay")
+                || "lop".equals(code) || "lwp".equals(code);
+    }
+
+    private Employee resolveDefaultApprover(Employee applicant, UUID orgId) {
+        if (applicant == null) return null;
+        if (applicant.getReportingManager() != null && !applicant.getReportingManager().getId().equals(applicant.getId())) {
+            return applicant.getReportingManager();
+        }
+        if (applicant.getHrManager() != null && !applicant.getHrManager().getId().equals(applicant.getId())) {
+            return applicant.getHrManager();
+        }
+        return employeeRepository.findByOrganizationId(orgId).stream()
+                .filter(e -> !e.getId().equals(applicant.getId()))
+                .filter(e -> e.getUser() != null && e.getUser().getUserRoles() != null && e.getUser().getUserRoles().stream()
+                        .anyMatch(ur -> ur.getRole() != null && (
+                                "ROLE_COMPANY_ADMIN".equals(ur.getRole().getRoleName())
+                                        || "ROLE_ORG_ADMIN".equals(ur.getRole().getRoleName())
+                                        || "ROLE_HR_MANAGER".equals(ur.getRole().getRoleName()))))
+                .findFirst()
+                .orElse(null);
+    }
 
     private Organization getCurrentOrganization() {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
@@ -259,6 +359,13 @@ public class HrmsAttendanceService {
 
     @Transactional
     public HolidayList createHolidayList(HolidayList list) {
+        if (list.getHolidayList() == null || list.getHolidayList().isBlank()) {
+            throw new BusinessValidationException("Holiday list name is required.");
+        }
+        list.setHolidayList(list.getHolidayList().trim());
+        if (list.getYear() == null) {
+            list.setYear(LocalDate.now().getYear());
+        }
         list.setOrganization(getCurrentOrganization());
         return holidayListRepository.save(list);
     }
@@ -266,8 +373,12 @@ public class HrmsAttendanceService {
     @Transactional
     public HolidayList updateHolidayList(UUID id, HolidayList updated) {
         HolidayList list = getHolidayListById(id);
-        list.setHolidayList(updated.getHolidayList());
-        list.setYear(updated.getYear());
+        if (updated.getHolidayList() != null && !updated.getHolidayList().isBlank()) {
+            list.setHolidayList(updated.getHolidayList().trim());
+        }
+        if (updated.getYear() != null) {
+            list.setYear(updated.getYear());
+        }
         list.setLocationId(updated.getLocationId());
         return holidayListRepository.save(list);
     }
@@ -280,6 +391,7 @@ public class HrmsAttendanceService {
 
     @Transactional(readOnly = true)
     public List<Holiday> getHolidaysByListId(UUID listId) {
+        getHolidayListById(listId); // enforce org tenancy
         return holidayRepository.findByHolidayListId(listId);
     }
 
@@ -550,41 +662,193 @@ public class HrmsAttendanceService {
     @Transactional(readOnly = true)
     public List<LeaveBalance> getLeaveBalances(UUID employeeId) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        if (employeeId != null) {
-            // Restrict to this org's employees only
-            return leaveBalanceRepository.findByEmployeeOrganizationIdAndEmployeeId(orgId, employeeId);
+        UUID scopedEmpId = resolveScopedEmployeeId(employeeId, "hrms.leave.view", "hrms.attendance.view");
+        if (scopedEmpId != null) {
+            return leaveBalanceRepository.findByEmployeeOrganizationIdAndEmployeeId(orgId, scopedEmpId);
         }
         return leaveBalanceRepository.findByEmployeeOrganizationId(orgId);
+    }
+
+    @Transactional
+    public LeaveBalance allocateLeaveBalance(Map<String, Object> body) {
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        if (body == null || body.get("employeeId") == null || body.get("leaveTypeId") == null) {
+            throw new BusinessValidationException("employeeId and leaveTypeId are required.");
+        }
+        UUID employeeId = UUID.fromString(body.get("employeeId").toString());
+        UUID leaveTypeId = UUID.fromString(body.get("leaveTypeId").toString());
+        int year = body.get("year") != null ? Integer.parseInt(body.get("year").toString()) : LocalDate.now().getYear();
+        BigDecimal granted = body.get("granted") != null ? new BigDecimal(body.get("granted").toString()) : BigDecimal.ZERO;
+        BigDecimal opening = body.get("openingBalance") != null ? new BigDecimal(body.get("openingBalance").toString()) : BigDecimal.ZERO;
+
+        if (granted.compareTo(BigDecimal.ZERO) < 0 || opening.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessValidationException("Leave balance values cannot be negative.");
+        }
+
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
+        if (!employee.getOrganization().getId().equals(orgId)) {
+            throw new AccessDeniedException("Access Denied: Employee belongs to another organization.");
+        }
+        LeaveType leaveType = getLeaveTypeById(leaveTypeId);
+
+        LeaveBalance balance = leaveBalanceRepository
+                .findByEmployeeIdAndLeaveTypeIdAndYear(employeeId, leaveTypeId, year)
+                .orElse(LeaveBalance.builder()
+                        .employee(employee)
+                        .leaveType(leaveType)
+                        .year(year)
+                        .availed(BigDecimal.ZERO)
+                        .encashed(BigDecimal.ZERO)
+                        .lapsed(BigDecimal.ZERO)
+                        .build());
+
+        balance.setOpeningBalance(opening);
+        balance.setGranted(granted);
+        BigDecimal availed = balance.getAvailed() != null ? balance.getAvailed() : BigDecimal.ZERO;
+        BigDecimal encashed = balance.getEncashed() != null ? balance.getEncashed() : BigDecimal.ZERO;
+        BigDecimal lapsed = balance.getLapsed() != null ? balance.getLapsed() : BigDecimal.ZERO;
+        BigDecimal available = opening.add(granted).subtract(availed).subtract(encashed).subtract(lapsed);
+        balance.setAvailable(available.max(BigDecimal.ZERO));
+        return leaveBalanceRepository.save(balance);
+    }
+
+    @Transactional
+    public int initializeOrgLeaveBalances(Integer yearParam) {
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        int year = yearParam != null ? yearParam : LocalDate.now().getYear();
+        List<Employee> employees = employeeRepository.findByOrganizationId(orgId).stream()
+                .filter(e -> e.getEmploymentStatus() == null || "ACTIVE".equalsIgnoreCase(e.getEmploymentStatus()))
+                .collect(Collectors.toList());
+        List<LeaveType> leaveTypes = leaveTypeRepository.findByOrganizationId(orgId).stream()
+                .filter(lt -> lt.getActive() == null || lt.getActive())
+                .collect(Collectors.toList());
+
+        int created = 0;
+        for (Employee emp : employees) {
+            for (LeaveType lt : leaveTypes) {
+                if (isUnpaidLeaveType(lt)) continue;
+                if (leaveBalanceRepository.findByEmployeeIdAndLeaveTypeIdAndYear(emp.getId(), lt.getId(), year).isEmpty()) {
+                    BigDecimal defaultDays = defaultAnnualAllocation(lt);
+                    leaveBalanceRepository.save(LeaveBalance.builder()
+                            .employee(emp)
+                            .leaveType(lt)
+                            .year(year)
+                            .openingBalance(BigDecimal.ZERO)
+                            .granted(defaultDays)
+                            .availed(BigDecimal.ZERO)
+                            .encashed(BigDecimal.ZERO)
+                            .lapsed(BigDecimal.ZERO)
+                            .available(defaultDays)
+                            .build());
+                    created++;
+                }
+            }
+        }
+        return created;
+    }
+
+    private BigDecimal defaultAnnualAllocation(LeaveType lt) {
+        String code = lt.getCode() != null ? lt.getCode().trim().toUpperCase(Locale.ROOT) : "";
+        return switch (code) {
+            case "CL" -> BigDecimal.valueOf(12);
+            case "SL" -> BigDecimal.valueOf(10);
+            case "EL", "PL" -> BigDecimal.valueOf(15);
+            default -> BigDecimal.valueOf(12);
+        };
     }
 
     @Transactional(readOnly = true)
     public List<LeaveApplication> getLeaveApplicationsFiltered(String status, UUID employeeId) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        if (status != null && !status.isEmpty() && employeeId != null) {
-            return leaveApplicationRepository.findByOrganizationIdAndStatus(orgId, status)
-                    .stream().filter(l -> l.getEmployee() != null && employeeId.equals(l.getEmployee().getId()))
-                    .collect(Collectors.toList());
-        } else if (status != null && !status.isEmpty()) {
-            return leaveApplicationRepository.findByOrganizationIdAndStatus(orgId, status);
-        } else if (employeeId != null) {
-            return leaveApplicationRepository.findByOrganizationIdAndEmployeeId(orgId, employeeId);
+        UUID scopedEmpId = resolveScopedEmployeeId(employeeId, "hrms.leave.view", "hrms.attendance.view");
+        String normalizedStatus = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status.trim()))
+                ? status.trim()
+                : null;
+
+        if (normalizedStatus != null && scopedEmpId != null) {
+            return leaveApplicationRepository.findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(orgId, scopedEmpId, normalizedStatus);
+        } else if (normalizedStatus != null) {
+            return leaveApplicationRepository.findByOrganizationIdAndStatusIgnoreCase(orgId, normalizedStatus);
+        } else if (scopedEmpId != null) {
+            return leaveApplicationRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
         }
         return leaveApplicationRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public LeaveApplication getLeaveApplicationById(UUID id) {
-        var leaveApplication = leaveApplicationRepository.findById(id).orElseThrow(() -> new RuntimeException("Application not found"));
+        var leaveApplication = leaveApplicationRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Leave application not found"));
         if (!leaveApplication.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
+        assertOwnRecordAccess(leaveApplication.getEmployee(), "hrms.leave.view", "hrms.attendance.view");
         return leaveApplication;
     }
 
     @Transactional
     public LeaveApplication createLeaveApplication(LeaveApplication app) {
-        app.setOrganization(getCurrentOrganization());
-        if (app.getStatus() == null) app.setStatus("Pending");
+        Organization org = getCurrentOrganization();
+        UUID orgId = org.getId();
+
+        // Prevent impersonation: OWN-scoped callers always apply for themselves
+        Employee applicant;
+        if (isOwnScopeOnly("hrms.attendance.manage", "hrms.leave.approve")) {
+            applicant = requireOwnEmployee();
+        } else if (app.getEmployee() != null && app.getEmployee().getId() != null) {
+            applicant = employeeRepository.findById(app.getEmployee().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
+            if (!applicant.getOrganization().getId().equals(orgId)) {
+                throw new AccessDeniedException("Access Denied: Employee belongs to another organization.");
+            }
+        } else {
+            applicant = requireOwnEmployee();
+        }
+        app.setEmployee(applicant);
+
+        if (app.getLeaveType() == null || app.getLeaveType().getId() == null) {
+            throw new BusinessValidationException("Leave type is required.");
+        }
+        LeaveType leaveType = getLeaveTypeById(app.getLeaveType().getId());
+        app.setLeaveType(leaveType);
+
+        // Compute & validate dates and duration
+        BigDecimal duration = computeLeaveDuration(app.getFromDate(), app.getToDate(), app.getFromSession(), app.getToSession());
+        app.setDuration(duration);
+
+        // Check overlapping active (Pending / Approved) leave applications
+        List<LeaveApplication> existing = leaveApplicationRepository.findByOrganizationIdAndEmployeeId(orgId, applicant.getId());
+        boolean overlaps = existing.stream()
+                .filter(e -> "Pending".equalsIgnoreCase(e.getStatus()) || "Approved".equalsIgnoreCase(e.getStatus()))
+                .anyMatch(e -> e.getFromDate() != null && e.getToDate() != null
+                        && !app.getToDate().isBefore(e.getFromDate())
+                        && !app.getFromDate().isAfter(e.getToDate()));
+        if (overlaps) {
+            throw new BusinessValidationException("You already have a pending or approved leave overlapping these dates.");
+        }
+
+        // Strict Paid leave balance validation
+        if (!isUnpaidLeaveType(leaveType)) {
+            int year = app.getFromDate().getYear();
+            Optional<LeaveBalance> balOpt = leaveBalanceRepository
+                    .findByEmployeeIdAndLeaveTypeIdAndYear(applicant.getId(), leaveType.getId(), year);
+            BigDecimal available = balOpt.map(b -> b.getAvailable() != null ? b.getAvailable() : BigDecimal.ZERO)
+                    .orElse(BigDecimal.ZERO);
+            if (available.compareTo(duration) < 0) {
+                throw new BusinessValidationException(
+                        String.format("Insufficient %s balance (available: %s days, requested: %s days). Please allocate balance or choose Unpaid/LOP leave.",
+                                leaveType.getName(), available.stripTrailingZeros().toPlainString(), duration.stripTrailingZeros().toPlainString()));
+            }
+        }
+
+        // Auto-assign approver if not explicitly provided
+        if (app.getApprover() == null) {
+            app.setApprover(resolveDefaultApprover(applicant, orgId));
+        }
+
+        app.setOrganization(org);
+        app.setStatus("Pending");
         if (app.getAppliedOn() == null) app.setAppliedOn(LocalDate.now());
         if (app.getLeaveNumber() == null) {
             app.setLeaveNumber("LV-" + System.currentTimeMillis() % 100000);
@@ -595,40 +859,64 @@ public class HrmsAttendanceService {
     @Transactional
     public LeaveApplication updateLeaveApplication(UUID id, LeaveApplication updated) {
         LeaveApplication app = getLeaveApplicationById(id);
+        if (!"Pending".equalsIgnoreCase(app.getStatus()) && isOwnScopeOnly("hrms.attendance.manage", "hrms.leave.approve")) {
+            throw new BusinessValidationException("Only pending leave applications can be edited.");
+        }
         if (updated.getReason() != null) app.setReason(updated.getReason());
         if (updated.getFromDate() != null) app.setFromDate(updated.getFromDate());
         if (updated.getToDate() != null) app.setToDate(updated.getToDate());
-        if (updated.getDuration() != null) app.setDuration(updated.getDuration());
-        if (updated.getStatus() != null) app.setStatus(updated.getStatus());
+        if (updated.getFromSession() != null) app.setFromSession(updated.getFromSession());
+        if (updated.getToSession() != null) app.setToSession(updated.getToSession());
+        app.setDuration(computeLeaveDuration(app.getFromDate(), app.getToDate(), app.getFromSession(), app.getToSession()));
         return leaveApplicationRepository.save(app);
     }
 
     @Transactional
     public void deleteLeaveApplication(UUID id) {
-        getLeaveApplicationById(id); // validates ownership
+        LeaveApplication app = getLeaveApplicationById(id);
+        if (!"Pending".equalsIgnoreCase(app.getStatus()) && isOwnScopeOnly("hrms.attendance.manage", "hrms.leave.approve")) {
+            throw new BusinessValidationException("Only pending leave applications can be deleted.");
+        }
         leaveApplicationRepository.deleteById(id);
     }
 
     @Transactional
     public LeaveApplication approveLeaveApplication(UUID id, String remarks) {
         LeaveApplication app = getLeaveApplicationById(id);
+        if ("Approved".equalsIgnoreCase(app.getStatus())) {
+            throw new BusinessValidationException("This leave application is already approved.");
+        }
+
+        BigDecimal duration = app.getDuration() != null
+                ? app.getDuration()
+                : computeLeaveDuration(app.getFromDate(), app.getToDate(), app.getFromSession(), app.getToSession());
+        app.setDuration(duration);
+
+        // Verify & deduct from leave balance for Paid leave types
+        int currentYear = app.getFromDate() != null ? app.getFromDate().getYear() : LocalDate.now().getYear();
+        if (app.getEmployee() != null && app.getLeaveType() != null && !isUnpaidLeaveType(app.getLeaveType())) {
+            LeaveBalance bal = leaveBalanceRepository
+                    .findByEmployeeIdAndLeaveTypeIdAndYear(app.getEmployee().getId(), app.getLeaveType().getId(), currentYear)
+                    .orElseThrow(() -> new BusinessValidationException(
+                            "No leave balance allocated for " + app.getLeaveType().getName() + " in " + currentYear + "."));
+            BigDecimal avail = bal.getAvailable() != null ? bal.getAvailable() : BigDecimal.ZERO;
+            if (avail.compareTo(duration) < 0) {
+                throw new BusinessValidationException(
+                        String.format("Insufficient %s balance to approve (available: %s, required: %s).",
+                                app.getLeaveType().getName(), avail.stripTrailingZeros().toPlainString(), duration.stripTrailingZeros().toPlainString()));
+            }
+            BigDecimal availed = bal.getAvailed() != null ? bal.getAvailed() : BigDecimal.ZERO;
+            bal.setAvailed(availed.add(duration));
+            bal.setAvailable(avail.subtract(duration));
+            leaveBalanceRepository.save(bal);
+        }
+
+        if (app.getApprover() == null) {
+            employeeRepository.findByUserId(SecurityUtils.getCurrentUser().getId()).ifPresent(app::setApprover);
+        }
         app.setStatus("Approved");
         app.setApprovalRemarks(remarks);
         app.setApprovedAt(LocalDateTime.now());
-
-        // Deduct from leave balance
-        int currentYear = app.getFromDate() != null ? app.getFromDate().getYear() : LocalDate.now().getYear();
-        if (app.getEmployee() != null && app.getLeaveType() != null) {
-            leaveBalanceRepository.findByEmployeeIdAndLeaveTypeIdAndYear(app.getEmployee().getId(), app.getLeaveType().getId(), currentYear)
-                    .ifPresent(bal -> {
-                        BigDecimal availed = bal.getAvailed() != null ? bal.getAvailed() : BigDecimal.ZERO;
-                        BigDecimal duration = app.getDuration() != null ? app.getDuration() : BigDecimal.ONE;
-                        bal.setAvailed(availed.add(duration));
-                        BigDecimal avail = bal.getAvailable() != null ? bal.getAvailable() : BigDecimal.ZERO;
-                        bal.setAvailable(avail.subtract(duration));
-                        leaveBalanceRepository.save(bal);
-                    });
-        }
 
         recordApprovalHistory(app.getId(), "Leave", "Approved", remarks);
         return leaveApplicationRepository.save(app);
@@ -637,6 +925,9 @@ public class HrmsAttendanceService {
     @Transactional
     public LeaveApplication rejectLeaveApplication(UUID id, String remarks) {
         LeaveApplication app = getLeaveApplicationById(id);
+        if (app.getApprover() == null) {
+            employeeRepository.findByUserId(SecurityUtils.getCurrentUser().getId()).ifPresent(app::setApprover);
+        }
         app.setStatus("Rejected");
         app.setApprovalRemarks(remarks);
         app.setApprovedAt(LocalDateTime.now());
@@ -647,8 +938,24 @@ public class HrmsAttendanceService {
     @Transactional
     public LeaveApplication cancelLeaveApplication(UUID id, String reason) {
         LeaveApplication app = getLeaveApplicationById(id);
+        boolean wasApproved = "Approved".equalsIgnoreCase(app.getStatus());
         app.setStatus("Cancelled");
         app.setCancelReason(reason);
+
+        // Restore balance if an approved leave is cancelled
+        if (wasApproved && app.getEmployee() != null && app.getLeaveType() != null && !isUnpaidLeaveType(app.getLeaveType())) {
+            int year = app.getFromDate() != null ? app.getFromDate().getYear() : LocalDate.now().getYear();
+            BigDecimal duration = app.getDuration() != null ? app.getDuration() : BigDecimal.ONE;
+            leaveBalanceRepository.findByEmployeeIdAndLeaveTypeIdAndYear(app.getEmployee().getId(), app.getLeaveType().getId(), year)
+                    .ifPresent(bal -> {
+                        BigDecimal availed = bal.getAvailed() != null ? bal.getAvailed() : BigDecimal.ZERO;
+                        BigDecimal avail = bal.getAvailable() != null ? bal.getAvailable() : BigDecimal.ZERO;
+                        bal.setAvailed(availed.subtract(duration).max(BigDecimal.ZERO));
+                        bal.setAvailable(avail.add(duration));
+                        leaveBalanceRepository.save(bal);
+                    });
+        }
+
         recordApprovalHistory(app.getId(), "Leave", "Cancelled", reason);
         return leaveApplicationRepository.save(app);
     }
@@ -659,45 +966,55 @@ public class HrmsAttendanceService {
 
     @Transactional(readOnly = true)
     public List<AttendanceRecord> getAttendanceRecords() {
-        return attendanceRecordRepository.findByOrganizationId(SecurityUtils.getCurrentOrganizationId());
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view");
+        if (scopedEmpId != null) {
+            return attendanceRecordRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
+        }
+        return attendanceRecordRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public List<AttendanceRecord> getAttendanceRecordsFiltered(String status, UUID employeeId, LocalDate startDate, LocalDate endDate) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        
+        UUID scopedEmpId = resolveScopedEmployeeId(employeeId, "hrms.attendance.view");
+        String normalizedStatus = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status.trim()))
+                ? status.trim()
+                : null;
+
         if (startDate != null && endDate != null) {
-            if (status != null && !status.isEmpty() && employeeId != null) {
-                return attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetweenAndStatus(orgId, startDate, endDate, status)
-                        .stream().filter(r -> r.getEmployee() != null && employeeId.equals(r.getEmployee().getId()))
-                        .collect(Collectors.toList());
-            } else if (status != null && !status.isEmpty()) {
-                return attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetweenAndStatus(orgId, startDate, endDate, status);
-            } else if (employeeId != null) {
-                return attendanceRecordRepository.findByEmployeeIdAndAttendanceDateBetween(employeeId, startDate, endDate);
+            if (normalizedStatus != null && scopedEmpId != null) {
+                return attendanceRecordRepository.findByOrganizationIdAndEmployeeIdAndAttendanceDateBetweenAndStatusIgnoreCase(
+                        orgId, scopedEmpId, startDate, endDate, normalizedStatus);
+            } else if (normalizedStatus != null) {
+                return attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetweenAndStatusIgnoreCase(
+                        orgId, startDate, endDate, normalizedStatus);
+            } else if (scopedEmpId != null) {
+                return attendanceRecordRepository.findByOrganizationIdAndEmployeeIdAndAttendanceDateBetween(
+                        orgId, scopedEmpId, startDate, endDate);
             } else {
                 return attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetween(orgId, startDate, endDate);
             }
         }
 
-        if (status != null && !status.isEmpty() && employeeId != null) {
-            return attendanceRecordRepository.findByOrganizationIdAndStatus(orgId, status)
-                    .stream().filter(r -> r.getEmployee() != null && employeeId.equals(r.getEmployee().getId()))
-                    .collect(Collectors.toList());
-        } else if (status != null && !status.isEmpty()) {
-            return attendanceRecordRepository.findByOrganizationIdAndStatus(orgId, status);
-        } else if (employeeId != null) {
-            return attendanceRecordRepository.findByOrganizationIdAndEmployeeId(orgId, employeeId);
+        if (normalizedStatus != null && scopedEmpId != null) {
+            return attendanceRecordRepository.findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(orgId, scopedEmpId, normalizedStatus);
+        } else if (normalizedStatus != null) {
+            return attendanceRecordRepository.findByOrganizationIdAndStatusIgnoreCase(orgId, normalizedStatus);
+        } else if (scopedEmpId != null) {
+            return attendanceRecordRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
         }
         return getAttendanceRecords();
     }
 
     @Transactional(readOnly = true)
     public AttendanceRecord getAttendanceRecordById(UUID id) {
-        var attendanceRecord = attendanceRecordRepository.findById(id).orElseThrow(() -> new RuntimeException("Attendance record not found"));
+        var attendanceRecord = attendanceRecordRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Attendance record not found"));
         if (!attendanceRecord.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
+        assertOwnRecordAccess(attendanceRecord.getEmployee(), "hrms.attendance.view");
         return attendanceRecord;
     }
 
@@ -727,9 +1044,13 @@ public class HrmsAttendanceService {
     @Transactional
     public AttendanceRecord checkIn(UUID employeeId, String source, java.math.BigDecimal latitude, java.math.BigDecimal longitude, String locationLabel) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        Employee employee = employeeRepository.findById(employeeId).orElseThrow(() -> new RuntimeException("Employee not found"));
+        UUID targetEmployeeId = resolveScopedEmployeeId(employeeId, "hrms.attendance.manage");
+        if (isOwnScopeOnly("hrms.attendance.manage") && !targetEmployeeId.equals(employeeId)) {
+            throw new AccessDeniedException("Access Denied: You can only check in for yourself.");
+        }
+        Employee employee = employeeRepository.findById(targetEmployeeId).orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
         if (!employee.getOrganization().getId().equals(orgId)) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
         LocalDate today = LocalDate.now();
 
@@ -792,9 +1113,12 @@ public class HrmsAttendanceService {
     @Transactional
     public AttendanceRecord checkOut(UUID employeeId, java.math.BigDecimal latitude, java.math.BigDecimal longitude, String locationLabel) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        
+        UUID targetEmployeeId = resolveScopedEmployeeId(employeeId, "hrms.attendance.manage");
+        if (isOwnScopeOnly("hrms.attendance.manage") && !targetEmployeeId.equals(employeeId)) {
+            throw new AccessDeniedException("Access Denied: You can only check out for yourself.");
+        }
         Optional<AttendanceLog> lastPunch = attendanceLogRepository
-                .findTopByOrganizationIdAndEmployeeIdOrderByTimestampDesc(orgId, employeeId);
+                .findTopByOrganizationIdAndEmployeeIdOrderByTimestampDesc(orgId, targetEmployeeId);
         
         if (lastPunch.isEmpty() || !"In".equals(lastPunch.get().getDirection())) {
             throw new RuntimeException("You must check in before checking out.");
@@ -884,18 +1208,19 @@ public class HrmsAttendanceService {
     @Transactional(readOnly = true)
     public Map<String, Object> getCheckInStatus(UUID employeeId) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        LocalDate today = LocalDate.now();
+        UUID scopedEmpId = resolveScopedEmployeeId(employeeId, "hrms.attendance.view");
+        final UUID effectiveEmployeeId = scopedEmpId != null ? scopedEmpId : employeeId;
 
         // Determine current state from last punch direction
         Optional<AttendanceLog> lastPunch = attendanceLogRepository
-                .findTopByOrganizationIdAndEmployeeIdOrderByTimestampDesc(orgId, employeeId);
+                .findTopByOrganizationIdAndEmployeeIdOrderByTimestampDesc(orgId, effectiveEmployeeId);
 
         boolean isCurrentlyIn = lastPunch.isPresent() && "In".equals(lastPunch.get().getDirection());
 
         // Get full day record for the active shift
         LocalDate activeDate = isCurrentlyIn ? lastPunch.get().getTimestamp().toLocalDate() : LocalDate.now();
         Optional<AttendanceRecord> record = attendanceRecordRepository
-                .findByOrganizationIdAndEmployeeIdAndAttendanceDate(orgId, employeeId, activeDate);
+                .findByOrganizationIdAndEmployeeIdAndAttendanceDate(orgId, effectiveEmployeeId, activeDate);
 
         Map<String, Object> result = new HashMap<>();
         result.put("currentlyCheckedIn", isCurrentlyIn);
@@ -905,7 +1230,7 @@ public class HrmsAttendanceService {
             result.put("firstCheckIn", r.getCheckIn());
             result.put("lastCheckOut", r.getCheckOut());
             if (isCurrentlyIn) {
-                result.put("workingHours", calculateTotalWorkingHours(orgId, employeeId, activeDate, LocalDateTime.now()));
+                result.put("workingHours", calculateTotalWorkingHours(orgId, effectiveEmployeeId, activeDate, LocalDateTime.now()));
             } else {
                 result.put("workingHours", r.getWorkingHours());
             }
@@ -919,30 +1244,55 @@ public class HrmsAttendanceService {
 
     @Transactional(readOnly = true)
     public List<RegularizationRequest> getRegularizationRequests() {
-        return regularizationRequestRepository.findByOrganizationId(SecurityUtils.getCurrentOrganizationId());
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view");
+        if (scopedEmpId != null) {
+            return regularizationRequestRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
+        }
+        return regularizationRequestRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public List<RegularizationRequest> getRegularizationRequestsFiltered(String status) {
-        if (status != null && !status.isEmpty()) {
-            return regularizationRequestRepository.findByOrganizationIdAndStatus(SecurityUtils.getCurrentOrganizationId(), status);
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view");
+        String normalized = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status.trim())) ? status.trim() : null;
+        if (scopedEmpId != null && normalized != null) {
+            return regularizationRequestRepository.findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(orgId, scopedEmpId, normalized);
+        } else if (scopedEmpId != null) {
+            return regularizationRequestRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
+        } else if (normalized != null) {
+            return regularizationRequestRepository.findByOrganizationIdAndStatusIgnoreCase(orgId, normalized);
         }
         return getRegularizationRequests();
     }
 
     @Transactional(readOnly = true)
     public RegularizationRequest getRegularizationRequestById(UUID id) {
-        var regularizationRequest = regularizationRequestRepository.findById(id).orElseThrow(() -> new RuntimeException("Request not found"));
+        var regularizationRequest = regularizationRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Regularization request not found"));
         if (!regularizationRequest.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
+        assertOwnRecordAccess(regularizationRequest.getEmployee(), "hrms.attendance.view");
         return regularizationRequest;
     }
 
     @Transactional
     public RegularizationRequest createRegularizationRequest(RegularizationRequest req) {
-        req.setOrganization(getCurrentOrganization());
-        if (req.getStatus() == null) req.setStatus("Pending");
+        Organization org = getCurrentOrganization();
+        if (isOwnScopeOnly("hrms.attendance.manage", "hrms.leave.approve") || req.getEmployee() == null || req.getEmployee().getId() == null) {
+            req.setEmployee(requireOwnEmployee());
+        } else {
+            Employee emp = employeeRepository.findById(req.getEmployee().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
+            if (!emp.getOrganization().getId().equals(org.getId())) {
+                throw new AccessDeniedException("Access Denied");
+            }
+            req.setEmployee(emp);
+        }
+        req.setOrganization(org);
+        req.setStatus("Pending");
         if (req.getRequestNumber() == null) {
             req.setRequestNumber("REG-" + System.currentTimeMillis() % 100000);
         }
@@ -997,30 +1347,65 @@ public class HrmsAttendanceService {
 
     @Transactional(readOnly = true)
     public List<PermissionRequest> getPermissionRequests() {
-        return permissionRequestRepository.findByOrganizationId(SecurityUtils.getCurrentOrganizationId());
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view");
+        if (scopedEmpId != null) {
+            return permissionRequestRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
+        }
+        return permissionRequestRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public List<PermissionRequest> getPermissionRequestsFiltered(String status) {
-        if (status != null && !status.isEmpty()) {
-            return permissionRequestRepository.findByOrganizationIdAndStatus(SecurityUtils.getCurrentOrganizationId(), status);
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view");
+        String normalized = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status.trim())) ? status.trim() : null;
+        if (scopedEmpId != null && normalized != null) {
+            return permissionRequestRepository.findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(orgId, scopedEmpId, normalized);
+        } else if (scopedEmpId != null) {
+            return permissionRequestRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId);
+        } else if (normalized != null) {
+            return permissionRequestRepository.findByOrganizationIdAndStatusIgnoreCase(orgId, normalized);
         }
         return getPermissionRequests();
     }
 
     @Transactional(readOnly = true)
     public PermissionRequest getPermissionRequestById(UUID id) {
-        var permissionRequest = permissionRequestRepository.findById(id).orElseThrow(() -> new RuntimeException("Request not found"));
+        var permissionRequest = permissionRequestRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Permission request not found"));
         if (!permissionRequest.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
+        assertOwnRecordAccess(permissionRequest.getEmployee(), "hrms.attendance.view");
         return permissionRequest;
     }
 
     @Transactional
     public PermissionRequest createPermissionRequest(PermissionRequest req) {
-        req.setOrganization(getCurrentOrganization());
-        if (req.getStatus() == null) req.setStatus("Pending");
+        Organization org = getCurrentOrganization();
+        if (isOwnScopeOnly("hrms.attendance.manage", "hrms.leave.approve") || req.getEmployee() == null || req.getEmployee().getId() == null) {
+            req.setEmployee(requireOwnEmployee());
+        } else {
+            Employee emp = employeeRepository.findById(req.getEmployee().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
+            if (!emp.getOrganization().getId().equals(org.getId())) {
+                throw new AccessDeniedException("Access Denied");
+            }
+            req.setEmployee(emp);
+        }
+        if (req.getPermissionDate() == null) {
+            throw new BusinessValidationException("Permission date is required.");
+        }
+        if (req.getStartTime() != null && req.getEndTime() != null) {
+            if (!req.getEndTime().isAfter(req.getStartTime())) {
+                throw new BusinessValidationException("End time must be after start time.");
+            }
+            long mins = Duration.between(req.getStartTime(), req.getEndTime()).toMinutes();
+            req.setTotalHours(BigDecimal.valueOf(mins).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP));
+        }
+        req.setOrganization(org);
+        req.setStatus("Pending");
         if (req.getPermissionNumber() == null) {
             req.setPermissionNumber("PERM-" + System.currentTimeMillis() % 100000);
         }
@@ -1269,6 +1654,7 @@ public class HrmsAttendanceService {
 
     @Transactional(readOnly = true)
     public List<ProcessedAttendance> getProcessedAttendanceByPeriodId(UUID periodId) {
+        getAttendancePeriodById(periodId); // enforce org tenancy
         return processedAttendanceRepository.findByPeriodId(periodId);
     }
 
@@ -1347,8 +1733,9 @@ public class HrmsAttendanceService {
     public List<Map<String, Object>> getEmployeeAttendanceSummaries(UUID employeeId) {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
         if (orgId == null) return new ArrayList<>();
-        List<AttendanceRecord> records = employeeId != null ?
-                attendanceRecordRepository.findByOrganizationIdAndEmployeeId(orgId, employeeId) :
+        UUID scopedEmpId = resolveScopedEmployeeId(employeeId, "hrms.attendance.view");
+        List<AttendanceRecord> records = scopedEmpId != null ?
+                attendanceRecordRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId) :
                 attendanceRecordRepository.findByOrganizationId(orgId);
 
         Map<UUID, List<AttendanceRecord>> grouped = records.stream()
@@ -1423,17 +1810,29 @@ public class HrmsAttendanceService {
             return emptyKpis;
         }
         LocalDate today = LocalDate.now();
+        UUID scopedEmpId = resolveScopedEmployeeId(null, "hrms.attendance.view", "hrms.leave.view");
 
-        List<AttendanceRecord> todaysRecords = attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetween(orgId, today, today);
+        List<AttendanceRecord> todaysRecords = scopedEmpId != null
+                ? attendanceRecordRepository.findByOrganizationIdAndEmployeeIdAndAttendanceDateBetween(orgId, scopedEmpId, today, today)
+                : attendanceRecordRepository.findByOrganizationIdAndAttendanceDateBetween(orgId, today, today);
         long present = todaysRecords.stream().filter(r -> "Present".equalsIgnoreCase(r.getStatus())).count();
         long absent = todaysRecords.stream().filter(r -> "Absent".equalsIgnoreCase(r.getStatus())).count();
         long late = todaysRecords.stream().filter(r -> "Late".equalsIgnoreCase(r.getStatus()) || (r.getLateBy() != null && r.getLateBy() > 0)).count();
 
-        List<LeaveApplication> leaves = leaveApplicationRepository.findByOrganizationId(orgId);
-        long onLeave = leaves.stream().filter(l -> "Approved".equalsIgnoreCase(l.getStatus())).count();
+        List<LeaveApplication> leaves = scopedEmpId != null
+                ? leaveApplicationRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId)
+                : leaveApplicationRepository.findByOrganizationId(orgId);
+        // Count only approved leaves active TODAY (not all historical approved leaves)
+        long onLeave = leaves.stream()
+                .filter(l -> "Approved".equalsIgnoreCase(l.getStatus())
+                        && l.getFromDate() != null && l.getToDate() != null
+                        && !today.isBefore(l.getFromDate()) && !today.isAfter(l.getToDate()))
+                .count();
         long pendingRequests = leaves.stream().filter(l -> "Pending".equalsIgnoreCase(l.getStatus())).count();
 
-        List<RegularizationRequest> regReqs = regularizationRequestRepository.findByOrganizationId(orgId);
+        List<RegularizationRequest> regReqs = scopedEmpId != null
+                ? regularizationRequestRepository.findByOrganizationIdAndEmployeeId(orgId, scopedEmpId)
+                : regularizationRequestRepository.findByOrganizationId(orgId);
         long regularization = regReqs.stream().filter(r -> "Pending".equalsIgnoreCase(r.getStatus())).count();
 
         Map<String, Object> kpis = new HashMap<>();

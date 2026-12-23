@@ -5,13 +5,17 @@ import com.grivetyglobals.invoiceiq.entity.EmployeeBankAccount;
 import com.grivetyglobals.invoiceiq.entity.EmployeeSalaryRevision;
 import com.grivetyglobals.invoiceiq.entity.EmployeeStatutory;
 import com.grivetyglobals.invoiceiq.entity.Organization;
+import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.entity.hrms.*;
+import com.grivetyglobals.invoiceiq.exception.BusinessValidationException;
+import com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException;
 import com.grivetyglobals.invoiceiq.repository.EmployeeRepository;
 import com.grivetyglobals.invoiceiq.repository.OrganizationRepository;
 import com.grivetyglobals.invoiceiq.repository.UserRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.*;
 import com.grivetyglobals.invoiceiq.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -114,6 +118,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deletePayComponent(UUID id) {
+        PayComponent comp = payComponentRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Pay Component not found"));
+        if (!comp.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         payComponentRepository.deleteById(id);
     }
 
@@ -166,6 +174,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deletePayslipTemplate(UUID id) {
+        PayslipTemplate tmpl = payslipTemplateRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Template not found"));
+        if (!tmpl.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         payslipTemplateRepository.deleteById(id);
     }
 
@@ -210,6 +222,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deleteSalaryInput(UUID id) {
+        SalaryInput input = salaryInputRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Salary Input not found"));
+        if (!input.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         salaryInputRepository.deleteById(id);
     }
 
@@ -247,6 +263,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deleteEmployeeLOP(UUID id) {
+        EmployeeLOP lop = employeeLOPRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("LOP record not found"));
+        if (!lop.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         employeeLOPRepository.deleteById(id);
     }
 
@@ -285,6 +305,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deleteSalaryHold(UUID id) {
+        SalaryHold hold = salaryHoldRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Salary Hold not found"));
+        if (!hold.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         salaryHoldRepository.deleteById(id);
     }
 
@@ -320,6 +344,10 @@ public class HrmsPayrollService {
 
     @Transactional
     public void deleteSalaryStop(UUID id) {
+        SalaryStop stop = salaryStopRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Salary Stop not found"));
+        if (!stop.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         salaryStopRepository.deleteById(id);
     }
 
@@ -379,6 +407,10 @@ public class HrmsPayrollService {
 
     @Transactional(readOnly = true)
     public List<ITDeclarationItem> getITDeclarationItems(UUID declarationId) {
+        ITDeclaration decl = itDeclarationRepository.findById(declarationId).orElseThrow(() -> new ResourceNotFoundException("Declaration not found"));
+        if (!decl.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         return itDeclarationItemRepository.findByDeclarationId(declarationId);
     }
 
@@ -448,6 +480,10 @@ public class HrmsPayrollService {
 
     @Transactional(readOnly = true)
     public List<FBPDeclarationItem> getFBPDeclarationItems(UUID declarationId) {
+        FBPDeclaration decl = fbpDeclarationRepository.findById(declarationId).orElseThrow(() -> new ResourceNotFoundException("Declaration not found"));
+        if (!decl.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         return fbpDeclarationItemRepository.findByDeclarationId(declarationId);
     }
 
@@ -545,7 +581,7 @@ public class HrmsPayrollService {
     @Transactional(readOnly = true)
     public List<java.util.Map<String, Object>> getPayrollEligibilityCheck() {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
-        List<Employee> allEmployees = employeeRepository.searchAndFilterEmployees(orgId, null, null, "Active", null, null);
+        List<Employee> allEmployees = employeeRepository.searchAndFilterEmployees(orgId, null, null, "ACTIVE", null, null);
 
         List<EmployeeSalaryRevision> salaries = employeeSalaryRevisionRepository.findByOrganizationId(orgId);
         List<EmployeeBankAccount> banks = employeeBankAccountRepository.findByOrganizationId(orgId);
@@ -609,8 +645,8 @@ public class HrmsPayrollService {
             payrollRunDetailRepository.deleteAll(oldDetails);
         }
 
-        // 2. Fetch all employees for this organization
-        List<Employee> allEmployees = employeeRepository.searchAndFilterEmployees(run.getOrganization().getId(), null, null, "Active", null, null);
+        // 2. Fetch all active employees for this organization (case-insensitive)
+        List<Employee> allEmployees = employeeRepository.searchAndFilterEmployees(run.getOrganization().getId(), null, null, "ACTIVE", null, null);
         
         if (run.getEmployeeScope() != null) {
             if (run.getEmployeeScope().equals("Department") && run.getDepartment() != null) {
@@ -631,7 +667,9 @@ public class HrmsPayrollService {
         int processedCount = 0;
         
         List<UUID> empIds = allEmployees.stream().filter(e -> e != null && e.getId() != null).map(Employee::getId).toList();
-        if (empIds.isEmpty()) return run;
+        if (empIds.isEmpty()) {
+            throw new BusinessValidationException("No active employees found in scope for this payroll run.");
+        }
 
         String period = run.getPayrollPeriod();
         UUID orgId = run.getOrganization().getId();
@@ -758,6 +796,12 @@ public class HrmsPayrollService {
             processedCount++;
         }
 
+        if (processedCount == 0) {
+            throw new BusinessValidationException(
+                    "No eligible employees with active salary configuration found for payroll period "
+                            + run.getPayrollPeriod() + ". Configure employee salary revisions before processing payroll.");
+        }
+
         run.setStatus("Processed");
         run.setProcessedOn(LocalDateTime.now());
         run.setEmployeeCount(processedCount);
@@ -769,13 +813,23 @@ public class HrmsPayrollService {
     
     @Transactional(readOnly = true)
     public List<PayrollVarianceDto> getPayrollVariances(UUID runId) {
-        PayrollRun run = payrollRunRepository.findById(runId).orElseThrow(() -> new RuntimeException("Payroll Run not found"));
+        PayrollRun run = payrollRunRepository.findById(runId).orElseThrow(() -> new ResourceNotFoundException("Payroll Run not found"));
         if (!run.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
         
-        PayrollRun prevRun = payrollRunRepository.findTopByOrganizationIdAndStatusOrderByApprovedOnDesc(run.getOrganization().getId(), "Approved").orElse(null);
-        
+        // Find most recent prior Approved (or Processed) run excluding the current run itself
+        PayrollRun prevRun = payrollRunRepository.findByOrganizationId(run.getOrganization().getId()).stream()
+                .filter(r -> !r.getId().equals(run.getId()))
+                .filter(r -> "Approved".equalsIgnoreCase(r.getStatus()) || "Processed".equalsIgnoreCase(r.getStatus()))
+                .max(java.util.Comparator.comparing(
+                        r -> r.getApprovedOn() != null ? r.getApprovedOn()
+                                : (r.getProcessedOn() != null ? r.getProcessedOn() : LocalDateTime.MIN)))
+                .orElse(null);
+
+        String currLabel = run.getPayrollPeriod() != null ? run.getPayrollPeriod() : "Current";
+        String prevLabel = prevRun != null && prevRun.getPayrollPeriod() != null ? prevRun.getPayrollPeriod() : "Previous";
+
         List<PayrollVarianceDto> variances = new ArrayList<>();
         if (prevRun == null) {
             return variances;
@@ -793,23 +847,26 @@ public class HrmsPayrollService {
         BigDecimal prevNet = prevRun.getTotalNet() != null ? prevRun.getTotalNet() : BigDecimal.ZERO;
         BigDecimal netDiff = runNet.subtract(prevNet);
 
-        variances.add(new PayrollVarianceDto("Basic Pay", 
+        variances.add(new PayrollVarianceDto("Gross Pay", 
             "₹" + prevGross, 
             "₹" + runGross, 
             (grossDiff.compareTo(BigDecimal.ZERO) >= 0 ? "+₹" : "-₹") + grossDiff.abs(), 
-            "Salary Revisions/Additions"));
+            "Salary Revisions / Headcount",
+            prevLabel, currLabel));
             
         variances.add(new PayrollVarianceDto("Deductions", 
             "₹" + prevDed, 
             "₹" + runDed, 
             (dedDiff.compareTo(BigDecimal.ZERO) >= 0 ? "+₹" : "-₹") + dedDiff.abs(), 
-            "Higher LOP/TDS"));
+            "PF / ESI / TDS / LOP",
+            prevLabel, currLabel));
             
         variances.add(new PayrollVarianceDto("Net Pay", 
             "₹" + prevNet, 
             "₹" + runNet, 
             (netDiff.compareTo(BigDecimal.ZERO) >= 0 ? "+₹" : "-₹") + netDiff.abs(), 
-            "Overall Change"));
+            "Overall Net Change",
+            prevLabel, currLabel));
             
         BigDecimal prevReimb = payrollRunDetailComponentRepository.getTotalReimbursementsByRunId(prevRun.getId());
         if (prevReimb == null) prevReimb = BigDecimal.ZERO;
@@ -821,20 +878,64 @@ public class HrmsPayrollService {
             "₹" + prevReimb,
             "₹" + currReimb,
             (reimbDiff.compareTo(BigDecimal.ZERO) >= 0 ? "+₹" : "-₹") + reimbDiff.abs(),
-            "Expense Claims"));
+            "Expense Claims",
+            prevLabel, currLabel));
 
         return variances;
     }
 
     @Transactional
     public PayrollRun approvePayrollRun(UUID id) {
-        PayrollRun run = payrollRunRepository.findById(id).orElseThrow(() -> new RuntimeException("Payroll Run not found"));
+        PayrollRun run = payrollRunRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Payroll Run not found"));
         if (!run.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+            throw new AccessDeniedException("Access Denied");
         }
         run.setStatus("Approved");
         run.setApprovedOn(LocalDateTime.now());
         return payrollRunRepository.save(run);
+    }
+
+    @Transactional
+    public PayrollRun returnPayrollRun(UUID id) {
+        PayrollRun run = payrollRunRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Payroll Run not found"));
+        if (!run.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
+        if ("Paid".equalsIgnoreCase(run.getPayoutStatus())) {
+            throw new BusinessValidationException("Cannot return a payroll run that has already been paid.");
+        }
+        run.setStatus("Draft");
+        return payrollRunRepository.save(run);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getMyPayslips() {
+        User currentUser = SecurityUtils.getCurrentUser();
+        Employee own = employeeRepository.findByUserId(currentUser.getId())
+                .orElseThrow(() -> new BusinessValidationException("No employee profile is linked to your account."));
+        return payrollRunDetailRepository.findByEmployeeIdOrderByPayrollRun_ProcessedOnDesc(own.getId()).stream()
+                .filter(d -> d.getPayrollRun() != null && (
+                        "Processed".equalsIgnoreCase(d.getPayrollRun().getStatus())
+                                || "Approved".equalsIgnoreCase(d.getPayrollRun().getStatus())))
+                .map(d -> {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("id", d.getId());
+                    m.put("payrollRunId", d.getPayrollRun().getId());
+                    m.put("payrollPeriod", d.getPayrollRun().getPayrollPeriod());
+                    m.put("runStatus", d.getPayrollRun().getStatus());
+                    m.put("payoutStatus", d.getPayrollRun().getPayoutStatus());
+                    m.put("processedOn", d.getPayrollRun().getProcessedOn());
+                    m.put("basicPay", d.getBasicPay());
+                    m.put("hra", d.getHra());
+                    m.put("specialAllowance", d.getSpecialAllowance());
+                    m.put("gross", d.getGross());
+                    m.put("totalDeductions", d.getTotalDeductions());
+                    m.put("net", d.getNet());
+                    m.put("payableDays", d.getPayableDays());
+                    m.put("lopDays", d.getLopDays());
+                    return m;
+                })
+                .toList();
     }
 
     @Transactional
@@ -849,6 +950,7 @@ public class HrmsPayrollService {
 
     @Transactional(readOnly = true)
     public List<PayrollRunDetailDto> getPayrollRunDetails(UUID runId) {
+        getPayrollRunById(runId); // enforce org tenancy
         return payrollRunDetailRepository.findByPayrollRunId(runId).stream().map(d -> {
             List<PayrollRunDetailComponent> comps = payrollRunDetailComponentRepository.findByPayrollRunDetailId(d.getId());
             List<com.grivetyglobals.invoiceiq.dto.hrms.PayrollRunDetailComponentDto> compDtos = comps.stream().map(c -> 
@@ -911,7 +1013,7 @@ public class HrmsPayrollService {
         stats.put("totalPayrollCost", totalPayrollCost);
         stats.put("pendingSettlements", pendingSettlements);
         stats.put("heldSalaries", heldSalaries);
-        stats.put("activeEmployees", employeeRepository.searchAndFilterEmployees(orgId, null, null, "Active", null, null).size());
+        stats.put("activeEmployees", employeeRepository.searchAndFilterEmployees(orgId, null, null, "ACTIVE", null, null).size());
         
         return stats;
     }
@@ -973,6 +1075,11 @@ public class HrmsPayrollService {
 
     @Transactional(readOnly = true)
     public List<FinalSettlementItem> getFinalSettlementItems(UUID settlementId) {
+        FinalSettlement settlement = finalSettlementRepository.findById(settlementId)
+                .orElseThrow(() -> new ResourceNotFoundException("Settlement not found"));
+        if (!settlement.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
+            throw new AccessDeniedException("Access Denied");
+        }
         return finalSettlementItemRepository.findBySettlementId(settlementId);
     }
 

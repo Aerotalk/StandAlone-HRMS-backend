@@ -14,6 +14,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @NoArgsConstructor
 public class AuthResponse {
+    private UUID id;
     private String token;
     private String refreshToken;
     private String username;

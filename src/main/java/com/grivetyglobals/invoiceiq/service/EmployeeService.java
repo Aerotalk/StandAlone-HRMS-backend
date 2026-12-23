@@ -1,6 +1,7 @@
 package com.grivetyglobals.invoiceiq.service;
 
 import com.grivetyglobals.invoiceiq.dto.EmployeeCreateRequest;
+import com.grivetyglobals.invoiceiq.dto.EmployeeSelfUpdateRequest;
 import com.grivetyglobals.invoiceiq.dto.EmployeeUpdateRequest;
 import com.grivetyglobals.invoiceiq.entity.Department;
 import com.grivetyglobals.invoiceiq.entity.Designation;
@@ -8,6 +9,9 @@ import com.grivetyglobals.invoiceiq.entity.Employee;
 import com.grivetyglobals.invoiceiq.entity.Organization;
 import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.entity.Company;
+import com.grivetyglobals.invoiceiq.enums.DataScope;
+import com.grivetyglobals.invoiceiq.exception.BusinessValidationException;
+import com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException;
 import com.grivetyglobals.invoiceiq.repository.DepartmentRepository;
 import com.grivetyglobals.invoiceiq.repository.DesignationRepository;
 import com.grivetyglobals.invoiceiq.repository.EmployeeRepository;
@@ -16,12 +20,18 @@ import com.grivetyglobals.invoiceiq.repository.CompanyRepository;
 import com.grivetyglobals.invoiceiq.repository.UserRepository;
 import com.grivetyglobals.invoiceiq.security.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
+import java.time.LocalDate;
+import java.time.Period;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -38,10 +48,38 @@ public class EmployeeService {
     private final UserRepository userRepository;
     private final DepartmentRepository departmentRepository;
     private final DesignationRepository designationRepository;
+    private final PermissionService permissionService;
+
+    @Value("${app.min-working-age:18}")
+    private int minWorkingAge;
 
     private String generateEmployeeCode(UUID organizationId) {
-        long currentCount = employeeRepository.countByOrganizationId(organizationId);
-        return String.format("EMP-%04d", currentCount + 1);
+        long candidate = employeeRepository.countByOrganizationId(organizationId) + 1;
+        String code = String.format("EMP-%04d", candidate);
+        while (employeeRepository.existsByOrganizationIdAndEmployeeCode(organizationId, code)) {
+            candidate++;
+            code = String.format("EMP-%04d", candidate);
+        }
+        return code;
+    }
+
+    private void validateEmployeeDates(LocalDate dateOfBirth, LocalDate joiningDate) {
+        LocalDate today = LocalDate.now();
+        if (dateOfBirth != null) {
+            if (!dateOfBirth.isBefore(today)) {
+                throw new BusinessValidationException("Date of birth must be in the past.");
+            }
+            if (joiningDate != null && !dateOfBirth.isBefore(joiningDate)) {
+                throw new BusinessValidationException("Date of birth must be earlier than the date of joining.");
+            }
+            LocalDate referenceDate = joiningDate != null ? joiningDate : today;
+            int age = Period.between(dateOfBirth, referenceDate).getYears();
+            if (age < minWorkingAge) {
+                throw new BusinessValidationException(
+                        "Employee must be at least " + minWorkingAge + " years old"
+                                + (joiningDate != null ? " as of the joining date." : "."));
+            }
+        }
     }
 
     /**
@@ -53,6 +91,7 @@ public class EmployeeService {
     @org.springframework.cache.annotation.CacheEvict(value = "employeesList", allEntries = true)
     @Transactional
     public Employee createEmployee(EmployeeCreateRequest request) {
+        validateEmployeeDates(request.getDateOfBirth(), request.getJoiningDate());
         UUID currentOrgId = SecurityUtils.getCurrentOrganizationId();
 
         Organization organization = organizationRepository.findById(currentOrgId)
@@ -149,21 +188,29 @@ public class EmployeeService {
      * @throws RuntimeException if the employee is not found or access is denied
      */
     public Employee getEmployeeById(UUID employeeId) {
+        User currentUser = SecurityUtils.getCurrentUser();
         UUID currentOrgId = SecurityUtils.getCurrentOrganizationId();
         UUID currentCompanyId = SecurityUtils.getCurrentCompanyId();
 
         Employee employee = employeeRepository.findById(employeeId)
-                .orElseThrow(() -> new RuntimeException("Employee not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Employee not found"));
 
-        if (!employee.getOrganization().getId().equals(currentOrgId)) {
-            throw new RuntimeException("Access Denied: Employee belongs to another organization");
+        if (currentOrgId != null && !employee.getOrganization().getId().equals(currentOrgId)) {
+            throw new AccessDeniedException("Access Denied: Employee belongs to another organization");
         }
 
         // Data scope check: if the user belongs to a specific company, they can only
         // view employees of that company
         if (currentCompanyId != null && employee.getCompany() != null
                 && !employee.getCompany().getId().equals(currentCompanyId)) {
-            throw new RuntimeException("Access Denied: Employee belongs to another company");
+            throw new AccessDeniedException("Access Denied: Employee belongs to another company");
+        }
+
+        DataScope scope = permissionService.getDataScopeForPermission(currentUser, "employee.view");
+        if (scope == DataScope.OWN) {
+            if (employee.getUser() == null || !employee.getUser().getId().equals(currentUser.getId())) {
+                throw new AccessDeniedException("Access Denied: You can only view your own employee record");
+            }
         }
 
         return employee;
@@ -171,59 +218,125 @@ public class EmployeeService {
 
     /**
      * Searches and filters employees based on department, status, and search term.
+     * Enforces DataScope.OWN so regular employees only ever see their own record.
      * 
      * @param departmentId the optional department ID filter
      * @param status       the optional employment status filter
-     * @param searchTerm   the optional search term (matches name or code)
+     * @param searchTerm   the optional search term (matches name, code, or email)
      * @return a list of Employee entities
      */
-    @org.springframework.cache.annotation.Cacheable(value = "employeesList", key = "T(java.util.Objects).hash(T(com.grivetyglobals.invoiceiq.security.SecurityUtils).getCurrentOrganizationId(), T(com.grivetyglobals.invoiceiq.security.SecurityUtils).getCurrentCompanyId(), #departmentId, #status, #searchTerm, #roleName)")
     @Transactional(readOnly = true)
     public List<Employee> searchAndFilterEmployees(UUID departmentId, String status, String searchTerm, String roleName) {
+        User currentUser = SecurityUtils.getCurrentUser();
+        DataScope scope = permissionService.getDataScopeForPermission(currentUser, "employee.view");
+        if (scope == DataScope.OWN) {
+            return employeeRepository.findByUserId(currentUser.getId())
+                    .map(Collections::singletonList)
+                    .orElse(Collections.emptyList());
+        }
+
         UUID organizationId = SecurityUtils.getCurrentOrganizationId();
         UUID companyId = SecurityUtils.getCurrentCompanyId();
-        return employeeRepository.searchAndFilterEmployees(organizationId, companyId, departmentId, status, searchTerm, roleName);
+        String normalizedStatus = (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status.trim()))
+                ? status.trim()
+                : null;
+        String normalizedKeyword = (searchTerm != null && !searchTerm.isBlank()) ? searchTerm.trim() : null;
+        String normalizedRole = (roleName != null && !roleName.isBlank()) ? roleName.trim() : null;
+        return employeeRepository.searchAndFilterEmployees(
+                organizationId, companyId, departmentId, normalizedStatus, normalizedKeyword, normalizedRole);
     }
 
     /**
      * Retrieves the employee profile for a specific user email.
+     * Links an existing unlinked employee with matching workEmail before creating a new record.
      * 
      * @param email the email of the user
      * @return the associated Employee entity
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "employeesList", allEntries = true)
     @Transactional
     public Employee getMyProfile(String email) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        
-        return employeeRepository.findByUserId(user.getId())
-                .orElseGet(() -> {
-                    // Auto-create a lightweight Employee profile if the user has an organization
-                    if (user.getOrganization() != null) {
-                        long currentCount = employeeRepository.countByOrganizationId(user.getOrganization().getId());
-                        String empCode = String.format("EMP-%04d", currentCount + 1);
 
-                        String[] nameParts = user.getUsername() != null && !user.getUsername().isBlank()
-                                ? user.getUsername().trim().split("\\s+", 2)
-                                : new String[]{"User", "User"};
-                        String firstName = nameParts[0];
-                        String lastName = nameParts.length > 1 ? nameParts[1] : "-";
+        Optional<Employee> existing = employeeRepository.findByUserId(user.getId());
+        if (existing.isPresent()) {
+            return existing.get();
+        }
 
-                        Employee emp = Employee.builder()
-                                .organization(user.getOrganization())
-                                .company(user.getCompany())
-                                .user(user)
-                                .employeeCode(empCode)
-                                .firstName(firstName)
-                                .lastName(lastName)
-                                .workEmail(user.getEmail())
-                                .phone(user.getMobile())
-                                .employmentStatus("ACTIVE")
-                                .build();
-                        return employeeRepository.save(emp);
+        if (user.getOrganization() != null) {
+            // Avoid duplicating an employee record that already exists with the same workEmail
+            if (user.getEmail() != null && !user.getEmail().isBlank()) {
+                Optional<Employee> byEmail = employeeRepository
+                        .findFirstByOrganizationIdAndWorkEmailIgnoreCase(user.getOrganization().getId(), user.getEmail().trim());
+                if (byEmail.isPresent() && byEmail.get().getUser() == null) {
+                    Employee linked = byEmail.get();
+                    linked.setUser(user);
+                    if (linked.getCompany() == null && user.getCompany() != null) {
+                        linked.setCompany(user.getCompany());
                     }
-                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee profile not found and user has no organization context");
-                });
+                    return employeeRepository.save(linked);
+                }
+            }
+
+            String empCode = generateEmployeeCode(user.getOrganization().getId());
+
+            String[] nameParts = user.getActualUsername() != null && !user.getActualUsername().isBlank()
+                    ? user.getActualUsername().trim().split("\\s+", 2)
+                    : new String[]{"User", "User"};
+            String firstName = nameParts[0];
+            String lastName = nameParts.length > 1 ? nameParts[1] : "-";
+
+            Employee emp = Employee.builder()
+                    .organization(user.getOrganization())
+                    .company(user.getCompany())
+                    .user(user)
+                    .employeeCode(empCode)
+                    .firstName(firstName)
+                    .lastName(lastName)
+                    .workEmail(user.getEmail())
+                    .phone(user.getMobile())
+                    .employmentStatus("ACTIVE")
+                    .build();
+            return employeeRepository.save(emp);
+        }
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee profile not found and user has no organization context");
+    }
+
+    /**
+     * Allows any authenticated employee to update safe personal profile fields on their own record.
+     */
+    @org.springframework.cache.annotation.CacheEvict(value = "employeesList", allEntries = true)
+    @Transactional
+    public Employee updateMyProfile(String email, EmployeeSelfUpdateRequest request) {
+        Employee employee = getMyProfile(email);
+        if (request.getPhone() != null) {
+            employee.setPhone(request.getPhone().trim());
+            if (employee.getUser() != null) {
+                employee.getUser().setMobile(request.getPhone().trim());
+                userRepository.save(employee.getUser());
+            }
+        }
+        if (request.getAlternatePhone() != null) {
+            employee.setAlternatePhone(request.getAlternatePhone().trim());
+        }
+        if (request.getMaritalStatus() != null) {
+            employee.setMaritalStatus(request.getMaritalStatus().trim());
+        }
+        if (request.getBloodGroup() != null) {
+            employee.setBloodGroup(request.getBloodGroup().trim());
+        }
+        if (request.getFatherName() != null) {
+            employee.setFatherName(request.getFatherName().trim());
+        }
+        if (request.getProfilePicture() != null) {
+            employee.setProfilePicture(request.getProfilePicture());
+            if (employee.getUser() != null) {
+                employee.getUser().setProfilePhotoId(request.getProfilePicture());
+                userRepository.save(employee.getUser());
+            }
+        }
+        return employeeRepository.save(employee);
     }
 
     /**
@@ -236,6 +349,7 @@ public class EmployeeService {
     @org.springframework.cache.annotation.CacheEvict(value = "employeesList", allEntries = true)
     @Transactional
     public Employee updateEmployee(UUID employeeId, EmployeeUpdateRequest request) {
+        validateEmployeeDates(request.getDateOfBirth(), request.getJoiningDate());
         Employee employee = getEmployeeById(employeeId);
 
         Department department = null;
@@ -322,6 +436,7 @@ public class EmployeeService {
      * 
      * @param employeeId the UUID of the employee to delete
      */
+    @org.springframework.cache.annotation.CacheEvict(value = "employeesList", allEntries = true)
     @Transactional
     public void deleteEmployee(UUID employeeId) {
         Employee employee = getEmployeeById(employeeId);

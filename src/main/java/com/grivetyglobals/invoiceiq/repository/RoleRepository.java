@@ -17,6 +17,15 @@ import java.util.UUID;
 public interface RoleRepository extends JpaRepository<Role, UUID> {
     Optional<Role> findByRoleName(String roleName);
 
+    @Query("SELECT COUNT(r) > 0 FROM Role r WHERE LOWER(TRIM(r.roleName)) = LOWER(TRIM(:roleName)) "
+         + "AND (r.systemRole = true OR (cast(:orgId as uuid) IS NULL AND r.organization IS NULL) OR r.organization.id = :orgId)")
+    boolean existsDuplicateRoleName(@Param("roleName") String roleName, @Param("orgId") UUID orgId);
+
+    @Query("SELECT COUNT(r) > 0 FROM Role r WHERE LOWER(TRIM(r.roleName)) = LOWER(TRIM(:roleName)) "
+         + "AND r.id <> :excludeId "
+         + "AND (r.systemRole = true OR (cast(:orgId as uuid) IS NULL AND r.organization IS NULL) OR r.organization.id = :orgId)")
+    boolean existsDuplicateRoleNameExcluding(@Param("roleName") String roleName, @Param("orgId") UUID orgId, @Param("excludeId") UUID excludeId);
+
     @Query("SELECT r FROM Role r WHERE r.systemRole = true OR r.organization.id = :orgId OR r.company.id = :companyId")
     List<Role> findAvailableRoles(@Param("orgId") UUID orgId, @Param("companyId") UUID companyId);
 

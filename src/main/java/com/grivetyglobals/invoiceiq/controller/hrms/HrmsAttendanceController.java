@@ -309,19 +309,19 @@ public class HrmsAttendanceController {
         return ResponseEntity.ok(hrmsAttendanceService.getLeaveTypeById(id));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PostMapping("/leave/types")
     public ResponseEntity<LeaveType> createLeaveType(@RequestBody LeaveType type) {
         return ResponseEntity.ok(hrmsAttendanceService.createLeaveType(type));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/leave/types/{id}")
     public ResponseEntity<LeaveType> updateLeaveType(@PathVariable UUID id, @RequestBody LeaveType type) {
         return ResponseEntity.ok(hrmsAttendanceService.updateLeaveType(id, type));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @DeleteMapping("/leave/types/{id}")
     public ResponseEntity<Void> deleteLeaveType(@PathVariable UUID id) {
         hrmsAttendanceService.deleteLeaveType(id);
@@ -367,6 +367,19 @@ public class HrmsAttendanceController {
     @GetMapping("/leave/balances")
     public ResponseEntity<List<LeaveBalance>> getLeaveBalances(@RequestParam(required = false) UUID employeeId) {
         return ResponseEntity.ok(hrmsAttendanceService.getLeaveBalances(employeeId));
+    }
+
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PostMapping("/leave/balances")
+    public ResponseEntity<LeaveBalance> allocateLeaveBalance(@RequestBody Map<String, Object> body) {
+        return ResponseEntity.ok(hrmsAttendanceService.allocateLeaveBalance(body));
+    }
+
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PostMapping("/leave/balances/initialize")
+    public ResponseEntity<Map<String, Object>> initializeOrgLeaveBalances(@RequestParam(required = false) Integer year) {
+        int created = hrmsAttendanceService.initializeOrgLeaveBalances(year);
+        return ResponseEntity.ok(Map.of("createdCount", created, "year", year != null ? year : java.time.LocalDate.now().getYear()));
     }
 
     @PreAuthorize("hasAnyAuthority('hrms.attendance.view', 'hrms.leave.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
@@ -443,19 +456,19 @@ public class HrmsAttendanceController {
         return ResponseEntity.ok(hrmsAttendanceService.getAttendanceRecordById(id));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PostMapping("/attendance/records")
     public ResponseEntity<AttendanceRecord> createAttendanceRecord(@RequestBody AttendanceRecord record) {
         return ResponseEntity.ok(hrmsAttendanceService.createOrUpdateRecord(record));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/attendance/records/{id}")
     public ResponseEntity<AttendanceRecord> updateAttendanceRecord(@PathVariable UUID id, @RequestBody AttendanceRecord record) {
         return ResponseEntity.ok(hrmsAttendanceService.updateAttendanceRecord(id, record));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @DeleteMapping("/attendance/records/{id}")
     public ResponseEntity<Void> deleteAttendanceRecord(@PathVariable UUID id) {
         hrmsAttendanceService.deleteAttendanceRecord(id);
@@ -612,26 +625,26 @@ public class HrmsAttendanceController {
         return ResponseEntity.ok(hrmsAttendanceService.getAttendanceExceptionById(id));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PostMapping("/attendance/exceptions")
     public ResponseEntity<AttendanceException> createAttendanceException(@RequestBody AttendanceException exception) {
         return ResponseEntity.ok(hrmsAttendanceService.createAttendanceException(exception));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/attendance/exceptions/{id}")
     public ResponseEntity<AttendanceException> updateAttendanceException(@PathVariable UUID id, @RequestBody AttendanceException exception) {
         return ResponseEntity.ok(hrmsAttendanceService.updateAttendanceException(id, exception));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @DeleteMapping("/attendance/exceptions/{id}")
     public ResponseEntity<Void> deleteAttendanceException(@PathVariable UUID id) {
         hrmsAttendanceService.deleteAttendanceException(id);
         return ResponseEntity.noContent().build();
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/attendance/exceptions/{id}/resolve")
     public ResponseEntity<AttendanceException> resolveAttendanceException(@PathVariable UUID id) {
         return ResponseEntity.ok(hrmsAttendanceService.resolveAttendanceException(id));
@@ -661,13 +674,13 @@ public class HrmsAttendanceController {
         return ResponseEntity.ok(hrmsAttendanceService.ingestAttendanceLog(log));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/attendance/logs/{id}")
     public ResponseEntity<AttendanceLog> updateAttendanceLog(@PathVariable UUID id, @RequestBody AttendanceLog log) {
         return ResponseEntity.ok(hrmsAttendanceService.updateAttendanceLog(id, log));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @DeleteMapping("/attendance/logs/{id}")
     public ResponseEntity<Void> deleteAttendanceLog(@PathVariable UUID id) {
         hrmsAttendanceService.deleteAttendanceLog(id);
@@ -799,19 +812,19 @@ public class HrmsAttendanceController {
         return ResponseEntity.ok(hrmsAttendanceService.getApprovalHistoryById(id));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PostMapping("/approval-history")
     public ResponseEntity<ApprovalHistory> createApprovalHistory(@RequestBody ApprovalHistory history) {
         return ResponseEntity.ok(hrmsAttendanceService.createApprovalHistory(history));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/approval-history/{id}")
     public ResponseEntity<ApprovalHistory> updateApprovalHistory(@PathVariable UUID id, @RequestBody ApprovalHistory history) {
         return ResponseEntity.ok(hrmsAttendanceService.updateApprovalHistory(id, history));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.attendance.submit', 'hrms.attendance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.attendance.manage', 'hrms.leave.approve', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @DeleteMapping("/approval-history/{id}")
     public ResponseEntity<Void> deleteApprovalHistory(@PathVariable UUID id) {
         hrmsAttendanceService.deleteApprovalHistory(id);

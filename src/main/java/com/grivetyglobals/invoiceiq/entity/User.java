@@ -146,6 +146,33 @@ public class User implements UserDetails {
         return java.util.Collections.emptySet();
     }
 
+    /**
+     * Lightweight role summary serialized into JSON as "roles" without triggering
+     * circular references or lazy permission proxies on UserRole/Role entities.
+     */
+    @Transient
+    @JsonProperty("roles")
+    public java.util.List<java.util.Map<String, Object>> getRolesSummary() {
+        if (!org.hibernate.Hibernate.isInitialized(this)
+                || userRoles == null
+                || !org.hibernate.Hibernate.isInitialized(userRoles)) {
+            return java.util.Collections.emptyList();
+        }
+        return userRoles.stream()
+                .map(UserRole::getRole)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .map(role -> {
+                    java.util.Map<String, Object> summary = new java.util.LinkedHashMap<>();
+                    summary.put("id", role.getId());
+                    summary.put("roleName", role.getRoleName());
+                    summary.put("description", role.getDescription());
+                    summary.put("systemRole", role.getSystemRole());
+                    return summary;
+                })
+                .collect(Collectors.toList());
+    }
+
     @JsonIgnore
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     @Builder.Default

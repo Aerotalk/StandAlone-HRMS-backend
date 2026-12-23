@@ -1,5 +1,7 @@
 package com.grivetyglobals.invoiceiq.dto.hrms.performance;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -29,6 +31,9 @@ public class CreateGoalRequest {
     private UUID cycleId;
     
     private String category;
+
+    @Min(value = 0, message = "Weightage must be between 0 and 100")
+    @Max(value = 100, message = "Weightage must be between 0 and 100")
     private Integer weightage;
     private String kpi;
     

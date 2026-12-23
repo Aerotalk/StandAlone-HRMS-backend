@@ -4,17 +4,22 @@ import com.grivetyglobals.invoiceiq.entity.AuditLog;
 import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.repository.AuditLogRepository;
 import com.grivetyglobals.invoiceiq.security.SecurityUtils;
+import jakarta.persistence.criteria.Predicate;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.MDC;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -67,10 +72,12 @@ public class AuditService {
                 userId, organizationId, ipAddress, userAgent, correlationId);
     }
 
+    @Transactional(readOnly = true)
     public Page<AuditLog> getPaginatedActivity(Pageable pageable) {
         return searchActivity(null, null, null, null, pageable);
     }
 
+    @Transactional(readOnly = true)
     public Page<AuditLog> searchActivity(
             String action,
             String entityName,
@@ -79,20 +86,20 @@ public class AuditService {
             Pageable pageable) {
         UUID organizationId = SecurityUtils.getCurrentOrganizationId();
         int safeSize = Math.min(Math.max(pageable.getPageSize(), 1), MAX_PAGE_SIZE);
-        Pageable capped = PageRequest.of(Math.max(pageable.getPageNumber(), 0), safeSize, pageable.getSort());
-        String cleanAction = (action != null && !action.isBlank()) ? action.trim() : null;
-        String cleanEntity = (entityName != null && !entityName.isBlank()) ? entityName.trim() : null;
-        return auditLogRepository.searchAuditLogs(organizationId, cleanAction, cleanEntity, fromDate, toDate, capped);
+        Sort sort = pageable.getSort().isSorted() ? pageable.getSort() : Sort.by(Sort.Direction.DESC, "createdAt");
+        Pageable capped = PageRequest.of(Math.max(pageable.getPageNumber(), 0), safeSize, sort);
+        Specification<AuditLog> spec = buildAuditSpec(organizationId, action, entityName, fromDate, toDate);
+        return auditLogRepository.findAll(spec, capped);
     }
 
+    @Transactional(readOnly = true)
     public String exportAuditLogsCsv(String action, String entityName, LocalDateTime fromDate, LocalDateTime toDate) {
         User currentUser = SecurityUtils.getCurrentUser();
         UUID organizationId = SecurityUtils.getCurrentOrganizationId();
-        String cleanAction = (action != null && !action.isBlank()) ? action.trim() : null;
-        String cleanEntity = (entityName != null && !entityName.isBlank()) ? entityName.trim() : null;
+        Specification<AuditLog> spec = buildAuditSpec(organizationId, action, entityName, fromDate, toDate);
 
-        List<AuditLog> rows = auditLogRepository.searchForExport(
-                organizationId, cleanAction, cleanEntity, fromDate, toDate, PageRequest.of(0, MAX_EXPORT_ROWS));
+        List<AuditLog> rows = auditLogRepository.findAll(
+                spec, PageRequest.of(0, MAX_EXPORT_ROWS, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
 
         logSecurityEvent("DATA_EXPORTED", "AuditLog", null,
                 Map.of("format", "CSV", "rowCount", rows.size()), currentUser.getId(), organizationId);
@@ -111,9 +118,34 @@ public class AuditService {
         return csv.toString();
     }
 
+    @Transactional(readOnly = true)
     public List<AuditLog> getRecentActivity() {
         UUID organizationId = SecurityUtils.getCurrentOrganizationId();
-        return auditLogRepository.searchAuditLogs(organizationId, null, null, null, null, PageRequest.of(0, 10)).getContent();
+        Specification<AuditLog> spec = buildAuditSpec(organizationId, null, null, null, null);
+        return auditLogRepository.findAll(spec, PageRequest.of(0, 10, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
+    }
+
+    private Specification<AuditLog> buildAuditSpec(
+            UUID organizationId, String action, String entityName, LocalDateTime fromDate, LocalDateTime toDate) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (organizationId != null) {
+                predicates.add(cb.equal(root.get("organizationId"), organizationId));
+            }
+            if (action != null && !action.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("action")), "%" + action.trim().toLowerCase() + "%"));
+            }
+            if (entityName != null && !entityName.isBlank()) {
+                predicates.add(cb.like(cb.lower(root.get("entityName")), "%" + entityName.trim().toLowerCase() + "%"));
+            }
+            if (fromDate != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), fromDate));
+            }
+            if (toDate != null) {
+                predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), toDate));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
     }
 
     private String escapeCsv(String val) {

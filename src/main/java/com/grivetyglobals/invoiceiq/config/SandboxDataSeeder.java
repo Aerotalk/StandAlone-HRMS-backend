@@ -1,11 +1,13 @@
 package com.grivetyglobals.invoiceiq.config;
 
 import com.grivetyglobals.invoiceiq.entity.*;
+import com.grivetyglobals.invoiceiq.entity.hrms.LeaveBalance;
 import com.grivetyglobals.invoiceiq.entity.hrms.LeaveType;
 import com.grivetyglobals.invoiceiq.entity.hrms.PayComponent;
 import com.grivetyglobals.invoiceiq.entity.hrms.Shift;
 import com.grivetyglobals.invoiceiq.enums.DataScope;
 import com.grivetyglobals.invoiceiq.repository.*;
+import com.grivetyglobals.invoiceiq.repository.hrms.LeaveBalanceRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.LeaveTypeRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.PayComponentRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.ShiftRepository;
@@ -50,6 +52,7 @@ public class SandboxDataSeeder implements ApplicationRunner {
     private final EmployeeRepository employeeRepository;
     private final ShiftRepository shiftRepository;
     private final LeaveTypeRepository leaveTypeRepository;
+    private final LeaveBalanceRepository leaveBalanceRepository;
     private final PayComponentRepository payComponentRepository;
     private final PasswordEncoder passwordEncoder;
 
@@ -149,11 +152,13 @@ public class SandboxDataSeeder implements ApplicationRunner {
                 .designationCode("DES-OPS").designationName("Compliance Analyst").build());
 
         // Sample Employees
-        seedEmployee(demoOrg, demoCompany, adminUser, "EMP-0001", "Aarav", "Sharma", "admin@demo-hrms.local", hr, hrMgr);
-        seedEmployee(demoOrg, demoCompany, empUser, "EMP-0002", "Priya", "Nair", "employee@demo-hrms.local", eng, leadEng);
-        seedEmployee(demoOrg, demoCompany, null, "EMP-0003", "Rohan", "Verma", "rohan.verma@demo-hrms.local", eng, leadEng);
-        seedEmployee(demoOrg, demoCompany, null, "EMP-0004", "Meera", "Iyer", "meera.iyer@demo-hrms.local", ops, analyst);
-        seedEmployee(demoOrg, demoCompany, null, "EMP-0005", "Kabir", "Menon", "kabir.menon@demo-hrms.local", hr, hrMgr);
+        List<Employee> seededEmployees = List.of(
+                seedEmployee(demoOrg, demoCompany, adminUser, "EMP-0001", "Aarav", "Sharma", "admin@demo-hrms.local", hr, hrMgr),
+                seedEmployee(demoOrg, demoCompany, empUser, "EMP-0002", "Priya", "Nair", "employee@demo-hrms.local", eng, leadEng),
+                seedEmployee(demoOrg, demoCompany, null, "EMP-0003", "Rohan", "Verma", "rohan.verma@demo-hrms.local", eng, leadEng),
+                seedEmployee(demoOrg, demoCompany, null, "EMP-0004", "Meera", "Iyer", "meera.iyer@demo-hrms.local", ops, analyst),
+                seedEmployee(demoOrg, demoCompany, null, "EMP-0005", "Kabir", "Menon", "kabir.menon@demo-hrms.local", hr, hrMgr)
+        );
 
         // Sample Shifts
         shiftRepository.save(Shift.builder()
@@ -170,15 +175,26 @@ public class SandboxDataSeeder implements ApplicationRunner {
                 .description("Hybrid engineering shift").build());
 
         // Sample Leave Types
-        leaveTypeRepository.save(LeaveType.builder()
+        LeaveType cl = leaveTypeRepository.save(LeaveType.builder()
                 .organization(demoOrg).code("CL").name("Casual Leave").category("Paid")
                 .active(true).requiresApproval(true).minimumDays(BigDecimal.valueOf(0.5)).color("#3b82f6").build());
-        leaveTypeRepository.save(LeaveType.builder()
+        LeaveType sl = leaveTypeRepository.save(LeaveType.builder()
                 .organization(demoOrg).code("SL").name("Sick Leave").category("Paid")
                 .active(true).requiresApproval(true).minimumDays(BigDecimal.valueOf(0.5)).color("#ef4444").build());
-        leaveTypeRepository.save(LeaveType.builder()
+        LeaveType el = leaveTypeRepository.save(LeaveType.builder()
                 .organization(demoOrg).code("EL").name("Earned Leave").category("Paid")
                 .active(true).requiresApproval(true).minimumDays(BigDecimal.ONE).color("#10b981").build());
+        leaveTypeRepository.save(LeaveType.builder()
+                .organization(demoOrg).code("LOP").name("Loss of Pay").category("Unpaid")
+                .active(true).requiresApproval(true).minimumDays(BigDecimal.valueOf(0.5)).color("#64748b").build());
+
+        // Seed annual leave balances for all demo employees
+        int currentYear = java.time.LocalDate.now().getYear();
+        for (Employee emp : seededEmployees) {
+            seedLeaveBalance(emp, cl, currentYear, BigDecimal.valueOf(12));
+            seedLeaveBalance(emp, sl, currentYear, BigDecimal.valueOf(10));
+            seedLeaveBalance(emp, el, currentYear, BigDecimal.valueOf(15));
+        }
 
         // Sample Pay Components
         payComponentRepository.save(PayComponent.builder()
@@ -197,9 +213,9 @@ public class SandboxDataSeeder implements ApplicationRunner {
         log.info("Standalone HRMS sandbox seeding complete (demo admin: admin@demo-hrms.local, demo employee: employee@demo-hrms.local).");
     }
 
-    private void seedEmployee(Organization org, Company company, User user, String code,
-                              String firstName, String lastName, String email, Department dept, Designation desig) {
-        employeeRepository.save(Employee.builder()
+    private Employee seedEmployee(Organization org, Company company, User user, String code,
+                                  String firstName, String lastName, String email, Department dept, Designation desig) {
+        return employeeRepository.save(Employee.builder()
                 .organization(org)
                 .company(company)
                 .user(user)
@@ -210,6 +226,20 @@ public class SandboxDataSeeder implements ApplicationRunner {
                 .department(dept)
                 .designation(desig)
                 .employmentStatus("ACTIVE")
+                .build());
+    }
+
+    private void seedLeaveBalance(Employee emp, LeaveType leaveType, int year, BigDecimal granted) {
+        leaveBalanceRepository.save(LeaveBalance.builder()
+                .employee(emp)
+                .leaveType(leaveType)
+                .year(year)
+                .openingBalance(BigDecimal.ZERO)
+                .granted(granted)
+                .availed(BigDecimal.ZERO)
+                .encashed(BigDecimal.ZERO)
+                .lapsed(BigDecimal.ZERO)
+                .available(granted)
                 .build());
     }
 

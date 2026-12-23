@@ -19,4 +19,14 @@ public interface DesignationRepository extends JpaRepository<Designation, UUID> 
 
     @Query("SELECT d FROM Designation d WHERE d.organization.id = :organizationId AND (:companyId IS NULL OR d.company.id = :companyId)")
     List<Designation> findByOrganizationIdAndCompanyId(@Param("organizationId") UUID organizationId, @Param("companyId") UUID companyId);
+
+    @Query("SELECT COUNT(d) > 0 FROM Designation d WHERE d.organization.id = :organizationId "
+         + "AND ((cast(:companyId as uuid) IS NULL AND d.company IS NULL) OR d.company.id = :companyId) "
+         + "AND LOWER(TRIM(d.designationCode)) = LOWER(TRIM(:code))")
+    boolean existsDuplicateCode(@Param("organizationId") UUID organizationId, @Param("companyId") UUID companyId, @Param("code") String code);
+
+    @Query("SELECT COUNT(d) > 0 FROM Designation d WHERE d.organization.id = :organizationId "
+         + "AND ((cast(:companyId as uuid) IS NULL AND d.company IS NULL) OR d.company.id = :companyId) "
+         + "AND LOWER(TRIM(d.designationCode)) = LOWER(TRIM(:code)) AND d.id <> :excludeId")
+    boolean existsDuplicateCodeExcluding(@Param("organizationId") UUID organizationId, @Param("companyId") UUID companyId, @Param("code") String code, @Param("excludeId") UUID excludeId);
 }

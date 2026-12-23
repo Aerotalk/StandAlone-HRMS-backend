@@ -2,13 +2,19 @@ package com.grivetyglobals.invoiceiq.service.hrms;
 
 import com.grivetyglobals.invoiceiq.entity.Employee;
 import com.grivetyglobals.invoiceiq.entity.Organization;
+import com.grivetyglobals.invoiceiq.entity.User;
 import com.grivetyglobals.invoiceiq.entity.hrms.*;
+import com.grivetyglobals.invoiceiq.enums.DataScope;
+import com.grivetyglobals.invoiceiq.exception.BusinessValidationException;
+import com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException;
 import com.grivetyglobals.invoiceiq.repository.EmployeeRepository;
 import com.grivetyglobals.invoiceiq.repository.OrganizationRepository;
 import com.grivetyglobals.invoiceiq.repository.UserRepository;
 import com.grivetyglobals.invoiceiq.repository.hrms.*;
 import com.grivetyglobals.invoiceiq.security.SecurityUtils;
+import com.grivetyglobals.invoiceiq.service.PermissionService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +42,33 @@ public class HrmsExpenseClaimsService {
     private final OrganizationRepository organizationRepository;
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
+    private final PermissionService permissionService;
+
+    private boolean isOwnScopeOnly() {
+        User currentUser = SecurityUtils.getCurrentUser();
+        boolean isManagerOrAdmin = currentUser.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority())
+                        || "ROLE_ORG_ADMIN".equals(a.getAuthority())
+                        || "ROLE_COMPANY_ADMIN".equals(a.getAuthority())
+                        || "hrms.expense_claims.approve".equals(a.getAuthority())
+                        || "hrms.expense_claims.manage".equals(a.getAuthority()));
+        if (isManagerOrAdmin) return false;
+        DataScope scope = permissionService.getDataScopeForPermission(currentUser, "hrms.expense_claims.view");
+        return scope == null || scope == DataScope.OWN;
+    }
+
+    private Employee requireOwnEmployee() {
+        User currentUser = SecurityUtils.getCurrentUser();
+        return employeeRepository.findByUserId(currentUser.getId())
+                .orElseThrow(() -> new BusinessValidationException("No employee profile is linked to your account."));
+    }
+
+    private void assertOrg(Organization entityOrg) {
+        UUID orgId = SecurityUtils.getCurrentOrganizationId();
+        if (entityOrg == null || orgId == null || !entityOrg.getId().equals(orgId)) {
+            throw new AccessDeniedException("Access Denied");
+        }
+    }
 
     private Organization getCurrentOrganization() {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
@@ -72,8 +105,10 @@ public class HrmsExpenseClaimsService {
 
     @Transactional(readOnly = true)
     public ExpenseCategoryConfig getCategoryById(UUID id) {
-        return categoryRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Category not found"));
+        ExpenseCategoryConfig cat = categoryRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Category not found"));
+        assertOrg(cat.getOrganization());
+        return cat;
     }
 
     @Transactional
@@ -86,8 +121,7 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public ExpenseCategoryConfig updateCategory(UUID id, ExpenseCategoryConfig updated) {
-        ExpenseCategoryConfig cat = categoryRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Category not found"));
+        ExpenseCategoryConfig cat = getCategoryById(id);
         cat.setCategory(updated.getCategory());
         cat.setGlCode(updated.getGlCode());
         cat.setReceiptRequired(updated.getReceiptRequired());
@@ -98,6 +132,7 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public void deleteCategory(UUID id) {
+        getCategoryById(id);
         categoryRepository.deleteById(id);
     }
 
@@ -114,8 +149,10 @@ public class HrmsExpenseClaimsService {
 
     @Transactional(readOnly = true)
     public ExpenseClaimTemplate getTemplateById(UUID id) {
-        return templateRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Template not found"));
+        ExpenseClaimTemplate tmpl = templateRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Template not found"));
+        assertOrg(tmpl.getOrganization());
+        return tmpl;
     }
 
     @Transactional
@@ -127,7 +164,7 @@ public class HrmsExpenseClaimsService {
         if (allowedCategoryIds != null) {
             for (UUID catId : allowedCategoryIds) {
                 ExpenseCategoryConfig cat = categoryRepository.findById(catId).orElse(null);
-                if (cat != null) {
+                if (cat != null && cat.getOrganization().getId().equals(saved.getOrganization().getId())) {
                     templateCategoryRepository.save(ExpenseClaimTemplateCategory.builder()
                             .template(saved)
                             .category(cat)
@@ -140,8 +177,7 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public ExpenseClaimTemplate updateTemplate(UUID id, ExpenseClaimTemplate updated, List<UUID> allowedCategoryIds) {
-        ExpenseClaimTemplate tmpl = templateRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Template not found"));
+        ExpenseClaimTemplate tmpl = getTemplateById(id);
         tmpl.setTemplateName(updated.getTemplateName());
         tmpl.setDescription(updated.getDescription());
         if (updated.getActive() != null) tmpl.setActive(updated.getActive());
@@ -151,7 +187,7 @@ public class HrmsExpenseClaimsService {
             templateCategoryRepository.deleteByTemplateId(saved.getId());
             for (UUID catId : allowedCategoryIds) {
                 ExpenseCategoryConfig cat = categoryRepository.findById(catId).orElse(null);
-                if (cat != null) {
+                if (cat != null && cat.getOrganization().getId().equals(saved.getOrganization().getId())) {
                     templateCategoryRepository.save(ExpenseClaimTemplateCategory.builder()
                             .template(saved)
                             .category(cat)
@@ -164,6 +200,7 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public void deleteTemplate(UUID id) {
+        getTemplateById(id);
         templateCategoryRepository.deleteByTemplateId(id);
         templateRepository.deleteById(id);
     }
@@ -206,21 +243,40 @@ public class HrmsExpenseClaimsService {
     public List<ExpenseClaim> getClaims() {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
         if (orgId == null) return List.of();
+        if (isOwnScopeOnly()) {
+            Employee own = requireOwnEmployee();
+            return claimRepository.findByOrganizationId(orgId).stream()
+                    .filter(c -> c.getEmployee() != null && own.getId().equals(c.getEmployee().getId()))
+                    .toList();
+        }
         return claimRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public ExpenseClaim getClaimById(UUID id) {
-        var claim = claimRepository.findById(id).orElseThrow(() -> new RuntimeException("Claim not found"));
-        if (!claim.getOrganization().getId().equals(SecurityUtils.getCurrentOrganizationId())) {
-            throw new SecurityException("Access Denied");
+        var claim = claimRepository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Claim not found"));
+        assertOrg(claim.getOrganization());
+        if (isOwnScopeOnly()) {
+            Employee own = requireOwnEmployee();
+            if (claim.getEmployee() == null || !own.getId().equals(claim.getEmployee().getId())) {
+                throw new AccessDeniedException("Access Denied: You can only view your own expense claims.");
+            }
         }
         return claim;
     }
 
     @Transactional
     public ExpenseClaim createClaim(ExpenseClaim claim) {
-        claim.setOrganization(getCurrentOrganization());
+        Organization org = getCurrentOrganization();
+        claim.setOrganization(org);
+        if (isOwnScopeOnly() || claim.getEmployee() == null) {
+            claim.setEmployee(requireOwnEmployee());
+        } else {
+            assertOrg(claim.getEmployee().getOrganization());
+        }
+        if (claim.getCurrency() == null || claim.getCurrency().isBlank()) {
+            claim.setCurrency("INR");
+        }
         if (claim.getStatus() == null) claim.setStatus("Draft");
         if (claim.getTotalClaimed() == null) claim.setTotalClaimed(BigDecimal.ZERO);
         if (claim.getApprovedAmount() == null) claim.setApprovedAmount(BigDecimal.ZERO);
@@ -236,17 +292,21 @@ public class HrmsExpenseClaimsService {
     public ExpenseClaim createClaim(String title, String currency, String employeeId, String templateId) {
         ExpenseClaim claim = new ExpenseClaim();
         claim.setTitle(title);
-        claim.setCurrency(currency);
+        claim.setCurrency(currency != null && !currency.isBlank() ? currency : "INR");
 
-        if (employeeId != null && !employeeId.isEmpty()) {
+        if (isOwnScopeOnly()) {
+            claim.setEmployee(requireOwnEmployee());
+        } else if (employeeId != null && !employeeId.isEmpty()) {
             Employee emp = employeeRepository.findById(UUID.fromString(employeeId))
-                    .orElseThrow(() -> new RuntimeException("Employee not found: " + employeeId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Employee not found: " + employeeId));
+            assertOrg(emp.getOrganization());
             claim.setEmployee(emp);
+        } else {
+            claim.setEmployee(requireOwnEmployee());
         }
 
         if (templateId != null && !templateId.isEmpty()) {
-            ExpenseClaimTemplate tmpl = templateRepository.findById(UUID.fromString(templateId))
-                    .orElseThrow(() -> new RuntimeException("Template not found: " + templateId));
+            ExpenseClaimTemplate tmpl = getTemplateById(UUID.fromString(templateId));
             claim.setTemplate(tmpl);
         }
 
@@ -306,12 +366,14 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public void deleteClaim(UUID id) {
+        getClaimById(id); // validates org + OWN scope
         itemRepository.deleteByClaimId(id);
         claimRepository.deleteById(id);
     }
 
     @Transactional(readOnly = true)
     public List<ExpenseItem> getClaimItems(UUID claimId) {
+        getClaimById(claimId); // validates org + OWN scope
         return itemRepository.findByClaimId(claimId);
     }
 
@@ -326,6 +388,7 @@ public class HrmsExpenseClaimsService {
 
     @Transactional
     public void deleteExpenseItem(UUID claimId, UUID itemId) {
+        getClaimById(claimId); // validates org + OWN scope
         itemRepository.deleteById(itemId);
         recalculateClaimTotal(claimId);
     }
@@ -348,18 +411,38 @@ public class HrmsExpenseClaimsService {
     public List<ExpenseAdvance> getAdvances() {
         UUID orgId = SecurityUtils.getCurrentOrganizationId();
         if (orgId == null) return List.of();
+        if (isOwnScopeOnly()) {
+            Employee own = requireOwnEmployee();
+            return advanceRepository.findByOrganizationId(orgId).stream()
+                    .filter(a -> a.getEmployee() != null && own.getId().equals(a.getEmployee().getId()))
+                    .toList();
+        }
         return advanceRepository.findByOrganizationId(orgId);
     }
 
     @Transactional(readOnly = true)
     public ExpenseAdvance getAdvanceById(UUID id) {
-        return advanceRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Advance not found"));
+        ExpenseAdvance advance = advanceRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Advance not found"));
+        assertOrg(advance.getOrganization());
+        if (isOwnScopeOnly()) {
+            Employee own = requireOwnEmployee();
+            if (advance.getEmployee() == null || !own.getId().equals(advance.getEmployee().getId())) {
+                throw new AccessDeniedException("Access Denied");
+            }
+        }
+        return advance;
     }
 
     @Transactional
     public ExpenseAdvance createAdvance(ExpenseAdvance advance) {
         advance.setOrganization(getCurrentOrganization());
+        if (isOwnScopeOnly() || advance.getEmployee() == null) {
+            advance.setEmployee(requireOwnEmployee());
+        }
+        if (advance.getCurrency() == null || advance.getCurrency().isBlank()) {
+            advance.setCurrency("INR");
+        }
         if (advance.getStatus() == null) advance.setStatus("Pending");
         if (advance.getDisbursed() == null) advance.setDisbursed(false);
         if (advance.getOutstandingBalance() == null) advance.setOutstandingBalance(advance.getAmount());
@@ -417,8 +500,10 @@ public class HrmsExpenseClaimsService {
 
     @Transactional(readOnly = true)
     public ClaimBatch getBatchById(UUID id) {
-        return batchRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Batch not found"));
+        ClaimBatch batch = batchRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Batch not found"));
+        assertOrg(batch.getOrganization());
+        return batch;
     }
 
     @Transactional

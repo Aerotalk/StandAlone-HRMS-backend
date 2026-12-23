@@ -31,6 +31,7 @@ public class PermissionRequest {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "organization_id", nullable = false)
     private Organization organization;
@@ -45,6 +46,7 @@ public class PermissionRequest {
     @Column(name = "permission_type", length = 50)
     private String permissionType;
 
+    @com.fasterxml.jackson.annotation.JsonAlias("date")
     @Column(name = "permission_date", nullable = false)
     private LocalDate permissionDate;
 

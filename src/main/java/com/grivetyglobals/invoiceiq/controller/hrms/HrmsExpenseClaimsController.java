@@ -142,7 +142,7 @@ public class HrmsExpenseClaimsController {
         return ResponseEntity.ok(expenseClaimsService.getReviewerAssignments());
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.expense_claims.submit', 'hrms.expense_claims.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.expense_claims.approve', 'hrms.expense_claims.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PostMapping("/reviewer-assignments")
     public ResponseEntity<ReviewerAssignment> createReviewerAssignment(@RequestBody ReviewerAssignment assignment) {
         return ResponseEntity.ok(expenseClaimsService.createReviewerAssignment(assignment));
@@ -228,7 +228,7 @@ public class HrmsExpenseClaimsController {
         return ResponseEntity.ok(expenseClaimsService.rejectClaim(id, comment));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.expense_claims.submit', 'hrms.expense_claims.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.expense_claims.approve', 'hrms.expense_claims.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/claims/{id}/send-back")
     public ResponseEntity<ExpenseClaim> sendBackClaim(@PathVariable UUID id, @RequestBody(required = false) Map<String, String> body) {
         String comment = body != null ? body.get("comment") : null;

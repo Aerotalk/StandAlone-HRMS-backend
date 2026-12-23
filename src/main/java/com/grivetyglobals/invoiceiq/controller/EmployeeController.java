@@ -1,6 +1,7 @@
 package com.grivetyglobals.invoiceiq.controller;
 
 import com.grivetyglobals.invoiceiq.dto.EmployeeCreateRequest;
+import com.grivetyglobals.invoiceiq.dto.EmployeeSelfUpdateRequest;
 import com.grivetyglobals.invoiceiq.dto.EmployeeUpdateRequest;
 import com.grivetyglobals.invoiceiq.dto.EmployeeAddressRequest;
 import com.grivetyglobals.invoiceiq.dto.EmployeeEmergencyContactRequest;
@@ -48,6 +49,17 @@ public class EmployeeController {
     @GetMapping("/me")
     public ResponseEntity<Employee> getMyProfile(Principal principal) {
         return ResponseEntity.ok(employeeService.getMyProfile(principal.getName()));
+    }
+
+    /**
+     * Self-service endpoint allowing any authenticated user to update safe personal profile fields.
+     */
+    @PreAuthorize("isAuthenticated()")
+    @PutMapping("/me")
+    public ResponseEntity<Employee> updateMyProfile(
+            Principal principal,
+            @Valid @RequestBody EmployeeSelfUpdateRequest request) {
+        return ResponseEntity.ok(employeeService.updateMyProfile(principal.getName(), request));
     }
 
     /**

@@ -73,12 +73,29 @@ public class PermissionService {
      * @param permissionIds a set of permission UUIDs to assign
      * @return the updated Role entity
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+            @org.springframework.cache.annotation.CacheEvict(value = "rolesList", allEntries = true),
+            @org.springframework.cache.annotation.CacheEvict(value = "users_cache", allEntries = true)
+    })
     @Transactional
     public Role updateRolePermissions(UUID roleId, Set<UUID> permissionIds) {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RuntimeException("Role not found"));
 
-        List<Permission> permissions = permissionRepository.findAllById(permissionIds);
+        Set<UUID> safeIds = permissionIds != null ? permissionIds : Collections.emptySet();
+        List<Permission> permissions = permissionRepository.findAllById(safeIds);
+
+        // Remove any assigned permission group that contains a permission no longer selected
+        List<RolePermissionGroup> assignedGroups = rolePermissionGroupRepository.findByRoleId(roleId);
+        for (RolePermissionGroup rpg : assignedGroups) {
+            List<PermissionGroupMapping> mappings = permissionGroupMappingRepository
+                    .findByPermissionGroupId(rpg.getPermissionGroup().getId());
+            boolean allStillSelected = mappings.stream()
+                    .allMatch(m -> safeIds.contains(m.getPermission().getId()));
+            if (!allStillSelected) {
+                rolePermissionGroupRepository.delete(rpg);
+            }
+        }
 
         role.getRolePermissions().clear();
         Set<RolePermission> newPermissions = permissions.stream()
@@ -93,18 +110,33 @@ public class PermissionService {
     }
 
     /**
-     * Retrieves the set of permission IDs directly assigned to a role.
-     * 
+     * Retrieves the union of permission IDs assigned to a role directly AND via Permission Groups.
+     *
      * @param roleId the UUID of the role
-     * @return a set of permission UUIDs
+     * @return a set of effective permission UUIDs for this role
      */
     @Transactional(readOnly = true)
     public Set<UUID> getRolePermissionIds(UUID roleId) {
         Role role = roleRepository.findById(roleId)
                 .orElseThrow(() -> new RuntimeException("Role not found"));
-        return role.getRolePermissions().stream()
+
+        Set<UUID> ids = role.getRolePermissions().stream()
                 .map(rp -> rp.getPermission().getId())
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(HashSet::new));
+
+        List<RolePermissionGroup> groups = rolePermissionGroupRepository.findByRoleId(roleId);
+        for (RolePermissionGroup rpg : groups) {
+            if (rpg.getPermissionGroup() != null) {
+                List<PermissionGroupMapping> mappings = permissionGroupMappingRepository
+                        .findByPermissionGroupId(rpg.getPermissionGroup().getId());
+                for (PermissionGroupMapping m : mappings) {
+                    if (m.getPermission() != null) {
+                        ids.add(m.getPermission().getId());
+                    }
+                }
+            }
+        }
+        return ids;
     }
 
     // ========================================================================
@@ -115,6 +147,10 @@ public class PermissionService {
      * Assigns a PermissionGroup to a Role with a specific DataScope.
      * If the group is already assigned to the role, updates the DataScope.
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+            @org.springframework.cache.annotation.CacheEvict(value = "rolesList", allEntries = true),
+            @org.springframework.cache.annotation.CacheEvict(value = "users_cache", allEntries = true)
+    })
     @Transactional
     public RolePermissionGroup assignGroupToRole(UUID roleId, UUID groupId, DataScope dataScope) {
         DataScope currentUserMaxScope = getCurrentUserMaxScope();
@@ -153,6 +189,10 @@ public class PermissionService {
     /**
      * Removes a PermissionGroup from a Role.
      */
+    @org.springframework.cache.annotation.Caching(evict = {
+            @org.springframework.cache.annotation.CacheEvict(value = "rolesList", allEntries = true),
+            @org.springframework.cache.annotation.CacheEvict(value = "users_cache", allEntries = true)
+    })
     @Transactional
     public void removeGroupFromRole(UUID roleId, UUID groupId) {
         RolePermissionGroup rpg = rolePermissionGroupRepository
@@ -220,7 +260,7 @@ public class PermissionService {
 
     private void evictUserCache(UUID userId) {
         userRepository.findById(userId).ifPresent(user -> {
-            org.springframework.cache.Cache cache = cacheManager.getCache("users");
+            org.springframework.cache.Cache cache = cacheManager.getCache("users_cache");
             if (cache != null) {
                 cache.evict(user.getEmail());
             }

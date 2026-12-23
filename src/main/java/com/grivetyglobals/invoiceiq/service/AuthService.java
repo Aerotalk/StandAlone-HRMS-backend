@@ -246,6 +246,7 @@ public class AuthService {
 
         String newJwt = jwtUtil.generateToken(user);
         return AuthResponse.builder()
+                .id(user.getId())
                 .token(newJwt)
                 .refreshToken(newRawRefresh)
                 .email(user.getEmail())
@@ -360,6 +361,7 @@ public class AuthService {
                 .orElse(null);
 
         return AuthResponse.builder()
+                .id(user.getId())
                 .token(jwtToken)
                 .refreshToken(rawRefreshToken)
                 .username(user.getActualUsername())

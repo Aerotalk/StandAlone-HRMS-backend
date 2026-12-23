@@ -170,13 +170,13 @@ public class HrmsPerformanceController {
     // MANAGER REVIEWS
     // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/reviews/manager")
     public ResponseEntity<List<ManagerReviewDTO>> getManagerReviews() {
         return ResponseEntity.ok(performanceService.getManagerReviews());
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/reviews/manager/{id}")
     public ResponseEntity<ManagerReviewDTO> getManagerReviewById(@PathVariable UUID id) {
         return ResponseEntity.ok(performanceService.getManagerReviewById(id));
@@ -195,13 +195,13 @@ public class HrmsPerformanceController {
     // CALIBRATION
     // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/calibration")
     public ResponseEntity<List<CalibrationRecordDTO>> getCalibrationRecords() {
         return ResponseEntity.ok(performanceService.getCalibrationRecords());
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/calibration/cycle/{cycleId}")
     public ResponseEntity<List<CalibrationRecordDTO>> getCalibrationByCycle(@PathVariable UUID cycleId) {
         return ResponseEntity.ok(performanceService.getCalibrationByCycle(cycleId));
@@ -229,13 +229,13 @@ public class HrmsPerformanceController {
         return ResponseEntity.ok(performanceService.getPerformanceDashboardKPIs());
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/reports/department-ratings")
     public ResponseEntity<List<DepartmentRatingDTO>> getDepartmentRatings(@RequestParam(required = false) UUID cycleId) {
         return ResponseEntity.ok(performanceService.getDepartmentRatings(cycleId));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.performance.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("hasAnyAuthority('hrms.performance.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @GetMapping("/reports/promotions")
     public ResponseEntity<List<Map<String, Object>>> getPromotionRecommendations(@RequestParam(required = false) UUID cycleId) {
         return ResponseEntity.ok(performanceService.getPromotionRecommendations(cycleId));

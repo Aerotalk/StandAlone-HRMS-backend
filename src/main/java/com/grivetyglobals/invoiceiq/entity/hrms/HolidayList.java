@@ -27,10 +27,12 @@ public class HolidayList {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "organization_id", nullable = false)
     private Organization organization;
 
+    @com.fasterxml.jackson.annotation.JsonAlias("name")
     @Column(name = "holiday_list_name", length = 100, nullable = false)
     private String holidayList;
 

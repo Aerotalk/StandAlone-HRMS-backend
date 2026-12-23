@@ -382,6 +382,12 @@ public class HrmsPayrollController {
     }
 
     @PreAuthorize("hasAnyAuthority('hrms.payroll.run', 'hrms.payroll.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PutMapping("/runs/{id}/return")
+    public ResponseEntity<PayrollRun> returnPayrollRun(@PathVariable UUID id) {
+        return ResponseEntity.ok(hrmsPayrollService.returnPayrollRun(id));
+    }
+
+    @PreAuthorize("hasAnyAuthority('hrms.payroll.run', 'hrms.payroll.manage', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
     @PutMapping("/runs/{id}/payout")
     public ResponseEntity<PayrollRun> updatePayoutStatus(@PathVariable UUID id, @RequestBody Map<String, String> body) {
         String status = body.get("payoutStatus");
@@ -400,7 +406,17 @@ public class HrmsPayrollController {
         return ResponseEntity.ok(hrmsPayrollService.getPayrollVariances(id));
     }
 
-    @PreAuthorize("hasAnyAuthority('hrms.payroll.view', 'ROLE_SUPER_ADMIN', 'ROLE_ORG_ADMIN', 'ROLE_COMPANY_ADMIN')")
+    @PreAuthorize("isAuthenticated()")
+    @GetMapping("/my-payslips")
+    public ResponseEntity<List<Map<String, Object>>> getMyPayslips() {
+        return ResponseEntity.ok(hrmsPayrollService.getMyPayslips());
+    }
+
+    /**
+     * PayslipPdfService enforces strict ownership: caller must either own the payslip
+     * or hold hrms.payroll.view / admin role.
+     */
+    @PreAuthorize("isAuthenticated()")
     @GetMapping("/runs/details/{detailId}/payslip")
     public ResponseEntity<byte[]> generatePayslipPdf(@PathVariable UUID detailId) {
         byte[] pdf = payslipPdfService.generatePayslipPdf(detailId);

@@ -14,7 +14,13 @@ public interface PermissionRequestRepository extends JpaRepository<PermissionReq
     List<PermissionRequest> findByOrganizationId(UUID organizationId);
 
     @EntityGraph(attributePaths = {"employee", "employee.department"})
-    List<PermissionRequest> findByOrganizationIdAndStatus(UUID organizationId, String status);
+    List<PermissionRequest> findByOrganizationIdAndStatusIgnoreCase(UUID organizationId, String status);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
+    List<PermissionRequest> findByOrganizationIdAndEmployeeId(UUID organizationId, UUID employeeId);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
+    List<PermissionRequest> findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(UUID organizationId, UUID employeeId, String status);
 
     @EntityGraph(attributePaths = {"employee", "employee.department"})
     List<PermissionRequest> findByEmployeeId(UUID employeeId);

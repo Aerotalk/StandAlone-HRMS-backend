@@ -60,17 +60,26 @@ public class DesignationService {
             }
         }
 
+        String normalizedCode = request.getDesignationCode() != null ? request.getDesignationCode().trim() : "";
+        if (normalizedCode.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Designation code is required.");
+        }
+        if (designationRepository.existsDuplicateCode(currentOrgId, resolvedCompanyId, normalizedCode)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A designation with code '" + normalizedCode + "' already exists.");
+        }
+
         Role role = null;
         if (request.getRoleId() != null) {
             role = roleRepository.findById(request.getRoleId())
-                    .orElseThrow(() -> new RuntimeException("Role not found"));
+                    .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Role not found"));
         }
 
         Designation designation = Designation.builder()
                 .organization(organization)
                 .company(company)
-                .designationCode(request.getDesignationCode())
-                .designationName(request.getDesignationName())
+                .designationCode(normalizedCode)
+                .designationName(request.getDesignationName() != null ? request.getDesignationName().trim() : null)
                 .role(role)
                 .description(request.getDescription())
                 .build();
@@ -101,12 +110,18 @@ public class DesignationService {
      */
     public Designation getDesignationById(UUID id) {
         UUID currentOrgId = SecurityUtils.getCurrentOrganizationId();
-        
-        Designation designation = designationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Designation not found"));
+        UUID currentCompanyId = SecurityUtils.getCurrentCompanyId();
 
-        if (!designation.getOrganization().getId().equals(currentOrgId)) {
-            throw new RuntimeException("Access Denied: Designation belongs to another organization");
+        Designation designation = designationRepository.findById(id)
+                .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Designation not found"));
+
+        if (currentOrgId != null && !designation.getOrganization().getId().equals(currentOrgId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Access Denied: Designation belongs to another organization");
+        }
+
+        if (currentCompanyId != null && designation.getCompany() != null
+                && !designation.getCompany().getId().equals(currentCompanyId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Access Denied: Designation belongs to another company");
         }
 
         return designation;
@@ -124,14 +139,24 @@ public class DesignationService {
     public Designation updateDesignation(UUID id, DesignationRequest request) {
         Designation designation = getDesignationById(id);
 
+        String normalizedCode = request.getDesignationCode() != null ? request.getDesignationCode().trim() : "";
+        if (normalizedCode.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Designation code is required.");
+        }
+        UUID desigCompanyId = designation.getCompany() != null ? designation.getCompany().getId() : null;
+        if (designationRepository.existsDuplicateCodeExcluding(designation.getOrganization().getId(), desigCompanyId, normalizedCode, id)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A designation with code '" + normalizedCode + "' already exists.");
+        }
+
         Role role = null;
         if (request.getRoleId() != null) {
             role = roleRepository.findById(request.getRoleId())
-                    .orElseThrow(() -> new RuntimeException("Role not found"));
+                    .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Role not found"));
         }
 
-        designation.setDesignationCode(request.getDesignationCode());
-        designation.setDesignationName(request.getDesignationName());
+        designation.setDesignationCode(normalizedCode);
+        designation.setDesignationName(request.getDesignationName() != null ? request.getDesignationName().trim() : null);
         designation.setRole(role);
         designation.setDescription(request.getDescription());
 

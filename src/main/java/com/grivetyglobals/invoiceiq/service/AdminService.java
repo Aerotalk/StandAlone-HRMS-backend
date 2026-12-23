@@ -265,6 +265,7 @@ public class AdminService {
      * @param request the user creation payload
      * @return the created User entity
      */
+    @org.springframework.cache.annotation.CacheEvict(value = {"employeesList", "users_cache"}, allEntries = true)
     @Transactional
     public User createUser(UserCreateRequest request) {
         if (userRepository.findByEmail(request.getEmail()).isPresent()) {
@@ -346,28 +347,56 @@ public class AdminService {
 
     private void ensureEmployeeProfileExists(User user, Organization org, Company company) {
         if (org == null) return; // Super Admins without an organization do not get an employee profile
-        
-        if (employeeRepository.findByUserId(user.getId()).isEmpty()) {
-            long currentCount = employeeRepository.countByOrganizationId(org.getId());
-            String empCode = String.format("EMP-%04d", currentCount + 1);
 
-            String[] nameParts = user.getUsername() != null && !user.getUsername().isBlank() ? user.getUsername().trim().split("\\s+", 2) : new String[]{"User", "User"};
-            String firstName = nameParts[0];
-            String lastName = nameParts.length > 1 ? nameParts[1] : "-";
-
-            Employee emp = Employee.builder()
-                    .organization(org)
-                    .company(company)
-                    .user(user)
-                    .employeeCode(empCode)
-                    .firstName(firstName)
-                    .lastName(lastName)
-                    .workEmail(user.getEmail())
-                    .phone(user.getMobile())
-                    .employmentStatus("ACTIVE")
-                    .build();
-            employeeRepository.save(emp);
+        if (employeeRepository.findByUserId(user.getId()).isPresent()) {
+            return;
         }
+
+        // Link existing unlinked employee with the same workEmail in this org before creating a new row
+        if (user.getEmail() != null && !user.getEmail().isBlank()) {
+            java.util.Optional<Employee> existingByEmail = employeeRepository
+                    .findFirstByOrganizationIdAndWorkEmailIgnoreCase(org.getId(), user.getEmail().trim());
+            if (existingByEmail.isPresent() && existingByEmail.get().getUser() == null) {
+                Employee existing = existingByEmail.get();
+                existing.setUser(user);
+                if (existing.getCompany() == null && company != null) {
+                    existing.setCompany(company);
+                }
+                employeeRepository.save(existing);
+                return;
+            }
+        }
+
+        String empCode = generateUniqueEmployeeCode(org.getId());
+
+        String[] nameParts = user.getActualUsername() != null && !user.getActualUsername().isBlank()
+                ? user.getActualUsername().trim().split("\\s+", 2)
+                : new String[]{"User", "User"};
+        String firstName = nameParts[0];
+        String lastName = nameParts.length > 1 ? nameParts[1] : "-";
+
+        Employee emp = Employee.builder()
+                .organization(org)
+                .company(company)
+                .user(user)
+                .employeeCode(empCode)
+                .firstName(firstName)
+                .lastName(lastName)
+                .workEmail(user.getEmail())
+                .phone(user.getMobile())
+                .employmentStatus("ACTIVE")
+                .build();
+        employeeRepository.save(emp);
+    }
+
+    private String generateUniqueEmployeeCode(UUID orgId) {
+        long candidate = employeeRepository.countByOrganizationId(orgId) + 1;
+        String code = String.format("EMP-%04d", candidate);
+        while (employeeRepository.existsByOrganizationIdAndEmployeeCode(orgId, code)) {
+            candidate++;
+            code = String.format("EMP-%04d", candidate);
+        }
+        return code;
     }
 
     /**
@@ -376,6 +405,7 @@ public class AdminService {
      * @param pageable pagination configuration
      * @return a paginated list of User entities
      */
+    @Transactional(readOnly = true)
     public org.springframework.data.domain.Page<User> getAllUsers(org.springframework.data.domain.Pageable pageable) {
         java.util.UUID orgId = com.grivetyglobals.invoiceiq.security.SecurityUtils.getCurrentOrganizationId();
         java.util.UUID companyId = com.grivetyglobals.invoiceiq.security.SecurityUtils.getCurrentCompanyId();
@@ -395,6 +425,7 @@ public class AdminService {
      * @param request the update payload
      * @return the updated User entity
      */
+    @CacheEvict(value = "users_cache", allEntries = true)
     @Transactional
     public User updateUser(java.util.UUID userId, com.grivetyglobals.invoiceiq.dto.UserUpdateRequest request) {
         User user = userRepository.findById(userId).orElseThrow(() -> new RuntimeException("User not found"));
@@ -531,7 +562,7 @@ public class AdminService {
      * @param request   the update payload
      * @return the updated Company entity
      */
-    @CacheEvict(value = {"companyProfile", "companyProfileByEmail"}, allEntries = true)
+    @CacheEvict(value = {"companyProfile", "companyProfileByEmail", "companiesList"}, allEntries = true)
     @Transactional
     public Company updateCompany(java.util.UUID companyId, CompanyUpdateRequest request) {
         Company company = fetchCompanyAndVerifyAccess(companyId);
@@ -614,6 +645,7 @@ public class AdminService {
      * 
      * @param companyId the UUID of the company
      */
+    @CacheEvict(value = {"companyProfile", "companyProfileByEmail", "companiesList"}, allEntries = true)
     @Transactional
     public void deleteCompany(java.util.UUID companyId) {
         Company company = fetchCompanyAndVerifyAccess(companyId);
@@ -628,7 +660,7 @@ public class AdminService {
      * @return the updated Company entity
      */
     @Transactional
-    @CacheEvict(value = {"companyProfile", "companyProfileByEmail"}, allEntries = true)
+    @CacheEvict(value = {"companyProfile", "companyProfileByEmail", "companiesList"}, allEntries = true)
     public Company updateCompanyStatus(java.util.UUID companyId, String status) {
         Company company = fetchCompanyAndVerifyAccess(companyId);
         company.setStatus(status);
@@ -660,10 +692,20 @@ public class AdminService {
      * @param request the role creation payload
      * @return the created Role entity
      */
+    @CacheEvict(value = "rolesList", allEntries = true)
     @Transactional
     public Role createRole(com.grivetyglobals.invoiceiq.dto.RoleCreateRequest request) {
         java.util.UUID orgId = com.grivetyglobals.invoiceiq.security.SecurityUtils.getCurrentOrganizationId();
         java.util.UUID companyId = com.grivetyglobals.invoiceiq.security.SecurityUtils.getCurrentCompanyId();
+
+        String normalizedName = request.getRoleName() != null ? request.getRoleName().trim() : "";
+        if (normalizedName.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Role name is required.");
+        }
+        if (roleRepository.existsDuplicateRoleName(normalizedName, orgId)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A role with the name '" + normalizedName + "' already exists.");
+        }
 
         Organization org = null;
         if (orgId != null) {
@@ -683,7 +725,7 @@ public class AdminService {
         }
 
         Role role = Role.builder()
-                .roleName(request.getRoleName())
+                .roleName(normalizedName)
                 .description(request.getDescription())
                 .organization(org)
                 .company(company)
@@ -743,6 +785,7 @@ public class AdminService {
      * @param request the permission group assignment payload
      * @return the updated Role entity
      */
+    @CacheEvict(value = {"rolesList", "users_cache"}, allEntries = true)
     @Transactional
     public Role assignPermissionsToRole(java.util.UUID roleId,
             com.grivetyglobals.invoiceiq.dto.RolePermissionAssignRequest request) {

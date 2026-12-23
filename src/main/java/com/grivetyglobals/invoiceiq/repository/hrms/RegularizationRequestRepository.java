@@ -14,7 +14,13 @@ public interface RegularizationRequestRepository extends JpaRepository<Regulariz
     List<RegularizationRequest> findByOrganizationId(UUID organizationId);
 
     @EntityGraph(attributePaths = {"employee", "employee.department"})
-    List<RegularizationRequest> findByOrganizationIdAndStatus(UUID organizationId, String status);
+    List<RegularizationRequest> findByOrganizationIdAndStatusIgnoreCase(UUID organizationId, String status);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
+    List<RegularizationRequest> findByOrganizationIdAndEmployeeId(UUID organizationId, UUID employeeId);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department"})
+    List<RegularizationRequest> findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(UUID organizationId, UUID employeeId, String status);
 
     @EntityGraph(attributePaths = {"employee", "employee.department"})
     List<RegularizationRequest> findByEmployeeId(UUID employeeId);

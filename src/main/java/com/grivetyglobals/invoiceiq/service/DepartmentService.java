@@ -47,7 +47,10 @@ public class DepartmentService {
         Department parentDepartment = null;
         if (request.getParentDepartmentId() != null) {
             parentDepartment = departmentRepository.findById(request.getParentDepartmentId())
-                    .orElseThrow(() -> new RuntimeException("Parent Department not found"));
+                    .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Parent Department not found"));
+            if (!parentDepartment.getOrganization().getId().equals(currentOrgId)) {
+                throw new org.springframework.security.access.AccessDeniedException("Access Denied: Parent Department belongs to another organization");
+            }
         }
 
         // Company resolution: request.companyId (org admin dropdown) takes priority,
@@ -59,18 +62,27 @@ public class DepartmentService {
         Company company = null;
         if (resolvedCompanyId != null) {
             company = companyRepository.findById(resolvedCompanyId)
-                    .orElseThrow(() -> new RuntimeException("Company not found"));
+                    .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Company not found"));
             // Ensure the company belongs to this org (tenancy guard)
             if (!company.getOrganization().getId().equals(currentOrgId)) {
-                throw new RuntimeException("Access Denied: Company belongs to another organization");
+                throw new org.springframework.security.access.AccessDeniedException("Access Denied: Company belongs to another organization");
             }
+        }
+
+        String normalizedCode = request.getDepartmentCode() != null ? request.getDepartmentCode().trim() : "";
+        if (normalizedCode.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Department code is required.");
+        }
+        if (departmentRepository.existsDuplicateCode(currentOrgId, resolvedCompanyId, normalizedCode)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A department with code '" + normalizedCode + "' already exists.");
         }
 
         Department department = Department.builder()
                 .organization(organization)
                 .company(company)
-                .departmentCode(request.getDepartmentCode())
-                .departmentName(request.getDepartmentName())
+                .departmentCode(normalizedCode)
+                .departmentName(request.getDepartmentName() != null ? request.getDepartmentName().trim() : null)
                 .parentDepartment(parentDepartment)
                 .description(request.getDescription())
                 .build();
@@ -105,15 +117,15 @@ public class DepartmentService {
         UUID currentCompanyId = SecurityUtils.getCurrentCompanyId();
 
         Department department = departmentRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Department not found"));
+                .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Department not found"));
 
         if (!department.getOrganization().getId().equals(currentOrgId)) {
-            throw new RuntimeException("Access Denied: Department belongs to another organization");
+            throw new org.springframework.security.access.AccessDeniedException("Access Denied: Department belongs to another organization");
         }
 
         if (currentCompanyId != null && department.getCompany() != null
                 && !department.getCompany().getId().equals(currentCompanyId)) {
-            throw new RuntimeException("Access Denied: Department belongs to another company");
+            throw new org.springframework.security.access.AccessDeniedException("Access Denied: Department belongs to another company");
         }
 
         return department;
@@ -133,12 +145,28 @@ public class DepartmentService {
 
         Department parentDepartment = null;
         if (request.getParentDepartmentId() != null) {
+            if (request.getParentDepartmentId().equals(id)) {
+                throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("A department cannot be its own parent.");
+            }
             parentDepartment = departmentRepository.findById(request.getParentDepartmentId())
-                    .orElseThrow(() -> new RuntimeException("Parent Department not found"));
+                    .orElseThrow(() -> new com.grivetyglobals.invoiceiq.exception.ResourceNotFoundException("Parent Department not found"));
+            if (!parentDepartment.getOrganization().getId().equals(department.getOrganization().getId())) {
+                throw new org.springframework.security.access.AccessDeniedException("Access Denied: Parent Department belongs to another organization");
+            }
         }
 
-        department.setDepartmentCode(request.getDepartmentCode());
-        department.setDepartmentName(request.getDepartmentName());
+        String normalizedCode = request.getDepartmentCode() != null ? request.getDepartmentCode().trim() : "";
+        if (normalizedCode.isEmpty()) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException("Department code is required.");
+        }
+        UUID deptCompanyId = department.getCompany() != null ? department.getCompany().getId() : null;
+        if (departmentRepository.existsDuplicateCodeExcluding(department.getOrganization().getId(), deptCompanyId, normalizedCode, id)) {
+            throw new com.grivetyglobals.invoiceiq.exception.BusinessValidationException(
+                    "A department with code '" + normalizedCode + "' already exists.");
+        }
+
+        department.setDepartmentCode(normalizedCode);
+        department.setDepartmentName(request.getDepartmentName() != null ? request.getDepartmentName().trim() : null);
         department.setParentDepartment(parentDepartment);
         department.setDescription(request.getDescription());
 

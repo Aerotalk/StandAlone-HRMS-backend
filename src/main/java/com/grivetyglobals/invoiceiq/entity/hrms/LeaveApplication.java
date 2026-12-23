@@ -132,4 +132,48 @@ public class LeaveApplication {
     public String getLeaveCategory() {
         return leaveType != null ? leaveType.getCategory() : null;
     }
+
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonProperty("employeeId")
+    public UUID getEmployeeIdFlat() {
+        return employee != null ? employee.getId() : null;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("employeeId")
+    public void setEmployeeIdFlat(UUID employeeId) {
+        if (employeeId != null && this.employee == null) {
+            this.employee = Employee.builder().id(employeeId).build();
+        }
+    }
+
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonProperty("leaveTypeId")
+    public UUID getLeaveTypeIdFlat() {
+        return leaveType != null ? leaveType.getId() : null;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("leaveTypeId")
+    public void setLeaveTypeIdFlat(UUID leaveTypeId) {
+        if (leaveTypeId != null && this.leaveType == null) {
+            this.leaveType = LeaveType.builder().id(leaveTypeId).build();
+        }
+    }
+
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonProperty("approverId")
+    public UUID getApproverIdFlat() {
+        return approver != null ? approver.getId() : null;
+    }
+
+    @Transient
+    @com.fasterxml.jackson.annotation.JsonProperty("approverName")
+    public String getApproverName() {
+        if (approver != null) {
+            String name = "";
+            if (approver.getFirstName() != null) name += approver.getFirstName();
+            if (approver.getLastName() != null) name += (name.isEmpty() ? "" : " ") + approver.getLastName();
+            return name.isEmpty() ? null : name;
+        }
+        return null;
+    }
 }

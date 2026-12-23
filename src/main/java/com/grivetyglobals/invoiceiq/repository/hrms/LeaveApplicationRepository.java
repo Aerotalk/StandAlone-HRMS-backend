@@ -6,10 +6,15 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
 public interface LeaveApplicationRepository extends JpaRepository<LeaveApplication, UUID> {
+    @Override
+    @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
+    Optional<LeaveApplication> findById(UUID id);
+
     @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
     List<LeaveApplication> findByOrganizationId(UUID organizationId);
 
@@ -17,12 +22,18 @@ public interface LeaveApplicationRepository extends JpaRepository<LeaveApplicati
     List<LeaveApplication> findByEmployeeId(UUID employeeId);
 
     @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
-    List<LeaveApplication> findByOrganizationIdAndStatus(UUID organizationId, String status);
+    List<LeaveApplication> findByOrganizationIdAndStatusIgnoreCase(UUID organizationId, String status);
 
     @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
     List<LeaveApplication> findByOrganizationIdAndEmployeeId(UUID organizationId, UUID employeeId);
 
     @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
+    List<LeaveApplication> findByOrganizationIdAndEmployeeIdAndStatusIgnoreCase(UUID organizationId, UUID employeeId, String status);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
     List<LeaveApplication> findByEmployeeIdAndStatus(UUID employeeId, String status);
+
+    @EntityGraph(attributePaths = {"employee", "employee.department", "leaveType", "approver"})
+    List<LeaveApplication> findByEmployeeIdAndStatusIgnoreCase(UUID employeeId, String status);
 }
 
