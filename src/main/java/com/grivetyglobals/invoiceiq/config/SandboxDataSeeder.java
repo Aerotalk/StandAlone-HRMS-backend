@@ -116,9 +116,9 @@ public class SandboxDataSeeder implements ApplicationRunner {
                 .legalName("Acme HR Solutions Pvt Ltd")
                 .email("hradmin@demo-hrms.local")
                 .status("ACTIVE")
-                .primaryColor("#2563eb")
-                .secondaryColor("#1e40af")
-                .sidebarColor("#0f172a")
+                .primaryColor("#F24444")
+                .secondaryColor("#64748B")
+                .sidebarColor("#FFFFFF")
                 .build());
 
         // Demo Company Admin

@@ -35,26 +35,36 @@ public class HealthController {
                 <head>
                     <meta charset="UTF-8">
                     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Standalone HRMS — Backend API</title>
+                    <title>EdgeStone HRMS — Backend API</title>
                     <link rel="stylesheet" href="/welcome.css">
                 </head>
                 <body>
+                    <div class="brand-bar">
+                        <span class="brand-mark" aria-hidden="true">
+                            <svg width="22" height="22" viewBox="0 0 32 32" fill="none">
+                                <path d="M6 7h20v4.5H11.5v3.25H22v4.5H11.5v3.25H26V27H6V7z" fill="#FFFFFF"/>
+                            </svg>
+                        </span>
+                        <span class="brand-name">Edge<span>Stone</span></span>
+                        <span class="brand-tag">HRMS API</span>
+                    </div>
+
                     <main class="card">
                         <header class="header">
                             <div class="badge">
                                 <span class="dot" aria-hidden="true"></span>
                                 All Systems Operational
                             </div>
-                            <h1>Standalone HRMS Backend</h1>
+                            <h1>EdgeStone HRMS Backend</h1>
                             <p class="subtitle">
-                                Welcome to the Standalone HRMS API service. Backend services are running and ready to accept authenticated requests.
+                                Enterprise Workforce &amp; Operations API service is live and accepting authenticated requests.
                             </p>
                         </header>
 
                         <section class="panel" aria-label="Service status">
                             <div class="row">
                                 <span class="label">Service</span>
-                                <span class="value">Standalone HRMS (%s)</span>
+                                <span class="value">EdgeStone HRMS (%s)</span>
                             </div>
                             <div class="row">
                                 <span class="label">Status</span>
@@ -75,7 +85,7 @@ public class HealthController {
                         </section>
 
                         <footer class="footer">
-                            Check JSON health at <a href="/actuator/health">/actuator/health</a>
+                            EdgeStone Enterprise Platform &middot; JSON health at <a href="/actuator/health">/actuator/health</a>
                         </footer>
                     </main>
                 </body>
